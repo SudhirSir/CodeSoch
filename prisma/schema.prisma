@@ -1,0 +1,320 @@
+// CodeSoch — Powered by SUDHIR TUTORIALS
+// Multi-tenant PostgreSQL schema for 10,000+ concurrent students
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  SUPER_ADMIN
+  COLLEGE_ADMIN
+  FACULTY
+  STUDENT
+}
+
+enum CollegeStatus {
+  ACTIVE
+  SUSPENDED
+  TRIAL
+}
+
+enum Difficulty {
+  EASY
+  MEDIUM
+  HARD
+}
+
+enum Language {
+  JAVASCRIPT
+  PYTHON
+  CPP
+  JAVA
+}
+
+enum ExamStatus {
+  DRAFT
+  SCHEDULED
+  LIVE
+  ENDED
+}
+
+enum AttemptStatus {
+  IN_PROGRESS
+  SUBMITTED
+  AUTO_SUBMITTED
+  FLAGGED
+}
+
+enum ViolationType {
+  TAB_SWITCH
+  WINDOW_BLUR
+  FULLSCREEN_EXIT
+  COPY_PASTE_ATTEMPT
+  DEVTOOLS_OPENED
+  EXTENSION_DETECTED
+  MULTI_MONITOR_DETECTED
+  SCREEN_SHARE_ATTEMPT
+  SHORTCUT_BLOCKED
+  CONTEXT_MENU_BLOCKED
+  HEARTBEAT_TIMEOUT
+}
+
+enum ViolationSeverity {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+model College {
+  id           String        @id @default(cuid())
+  name         String
+  slug         String        @unique
+  domain       String        @unique
+  city         String?
+  status       CollegeStatus @default(ACTIVE)
+  plan         String        @default("ENTERPRISE")
+  maxStudents  Int           @default(5000)
+  ssoEnabled   Boolean       @default(false)
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+
+  users        User[]
+  courses      Course[]
+  problems     Problem[]
+  exams        Exam[]
+  auditLogs    AuditLog[]
+
+  @@index([status])
+  @@index([slug])
+}
+
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  passwordHash  String
+  name          String
+  role          Role
+  collegeId     String?
+  college       College? @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  rollNumber    String?
+  department    String?
+  semester      Int?
+  isActive      Boolean  @default(true)
+  lastLoginAt   DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  createdExams   Exam[]           @relation("ExamCreator")
+  examAttempts   ExamAttempt[]
+  submissions    Submission[]
+  lessonProgress LessonProgress[]
+  auditLogs      AuditLog[]
+
+  @@index([collegeId, role])
+  @@index([email])
+}
+
+model Course {
+  id          String   @id @default(cuid())
+  collegeId   String?
+  college     College? @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  title       String
+  slug        String
+  description String
+  level       String   @default("Beginner")
+  durationHrs Int      @default(12)
+  createdAt   DateTime @default(now())
+
+  lessons     Lesson[]
+
+  @@unique([collegeId, slug])
+  @@index([collegeId])
+}
+
+model Lesson {
+  id          String   @id @default(cuid())
+  courseId    String
+  course      Course   @relation(fields: [courseId], references: [id], onDelete: Cascade)
+  title       String
+  orderIndex  Int
+  contentMd   String
+  starterCode String?
+  durationMin Int      @default(15)
+
+  progress    LessonProgress[]
+
+  @@index([courseId, orderIndex])
+}
+
+model LessonProgress {
+  id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lessonId    String
+  lesson      Lesson   @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  completed   Boolean  @default(false)
+  completedAt DateTime?
+
+  @@unique([userId, lessonId])
+}
+
+model Problem {
+  id           String     @id @default(cuid())
+  collegeId    String?
+  college      College?   @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  title        String
+  slug         String     @unique
+  difficulty   Difficulty
+  category     String
+  description  String
+  constraints  String
+  starterJs    String
+  starterPy    String
+  starterCpp   String
+  starterJava  String
+  timeLimitMs  Int        @default(2000)
+  memoryLimitMb Int       @default(256)
+  isPublic     Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+
+  testCases    TestCase[]
+  examLinks    ExamProblem[]
+  submissions  Submission[]
+
+  @@index([collegeId, difficulty])
+  @@index([category])
+}
+
+model TestCase {
+  id         String  @id @default(cuid())
+  problemId  String
+  problem    Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  input      String
+  expected   String
+  isHidden   Boolean @default(false)
+  orderIndex Int     @default(0)
+
+  @@index([problemId])
+}
+
+model Exam {
+  id                     String     @id @default(cuid())
+  collegeId              String
+  college                College    @relation(fields: [collegeId], references: [id], onDelete: Cascade)
+  creatorId              String
+  creator                User       @relation("ExamCreator", fields: [creatorId], references: [id])
+  title                  String
+  courseCode             String
+  description            String
+  durationMin            Int
+  maxStrikes             Int        @default(3)
+  requireFullscreen      Boolean    @default(true)
+  blockCopyPaste         Boolean    @default(true)
+  detectExtensions       Boolean    @default(true)
+  detectScreenShare      Boolean    @default(true)
+  requireSingleMonitor   Boolean    @default(true)
+  status                 ExamStatus @default(LIVE)
+  startsAt               DateTime
+  endsAt                 DateTime
+  createdAt              DateTime   @default(now())
+
+  problems               ExamProblem[]
+  attempts               ExamAttempt[]
+
+  @@index([collegeId, status])
+  @@index([startsAt, endsAt])
+}
+
+model ExamProblem {
+  id         String  @id @default(cuid())
+  examId     String
+  exam       Exam    @relation(fields: [examId], references: [id], onDelete: Cascade)
+  problemId  String
+  problem    Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  points     Int     @default(50)
+  orderIndex Int     @default(0)
+
+  @@unique([examId, problemId])
+}
+
+model ExamAttempt {
+  id           String        @id @default(cuid())
+  examId       String
+  exam         Exam          @relation(fields: [examId], references: [id], onDelete: Cascade)
+  userId       String
+  user         User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status       AttemptStatus @default(IN_PROGRESS)
+  strikes      Int           @default(0)
+  riskScore    Int           @default(0)
+  score        Int           @default(0)
+  startedAt    DateTime      @default(now())
+  submittedAt  DateTime?
+  lastHeartbeat DateTime     @default(now())
+  clientFingerprint String?
+
+  violations   ProctorViolation[]
+  submissions  Submission[]
+
+  @@unique([examId, userId])
+  @@index([examId, status])
+  @@index([riskScore])
+}
+
+model Submission {
+  id           String       @id @default(cuid())
+  userId       String
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problemId    String
+  problem      Problem      @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  attemptId    String?
+  attempt      ExamAttempt? @relation(fields: [attemptId], references: [id], onDelete: SetNull)
+  language     Language
+  code         String
+  status       String       // ACCEPTED | WRONG_ANSWER | RUNTIME_ERROR | TIME_LIMIT | QUEUED
+  passedCases  Int          @default(0)
+  totalCases   Int          @default(0)
+  runtimeMs    Int          @default(0)
+  output       String?
+  createdAt    DateTime     @default(now())
+
+  @@index([userId, problemId])
+  @@index([attemptId])
+  @@index([createdAt])
+}
+
+model ProctorViolation {
+  id         String            @id @default(cuid())
+  attemptId  String
+  attempt    ExamAttempt       @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  type       ViolationType
+  severity   ViolationSeverity
+  message    String
+  metadata   Json?
+  createdAt  DateTime          @default(now())
+
+  @@index([attemptId, createdAt])
+  @@index([type, severity])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  collegeId  String?
+  college    College? @relation(fields: [collegeId], references: [id], onDelete: SetNull)
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  action     String
+  entity     String
+  entityId   String?
+  ipAddress  String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([collegeId, createdAt])
+  @@index([action])
+}
