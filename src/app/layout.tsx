@@ -5,6 +5,11 @@ export const metadata: Metadata = {
   title: "CodeSoch — by SUDHIR TUTORIALS",
   description:
     "College coding practice, expert mentorship, proctored assessments, placement preparation, and TPC analytics platform built by SUDHIR TUTORIALS.",
+  icons: {
+    icon: "/icon.svg",
+    shortcut: "/icon.svg",
+    apple: "/icon.svg",
+  },
 };
 
 export default function RootLayout({
