@@ -1,6 +1,8 @@
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
+import QRCode from "qrcode";
 import { assertTenantAccess, getSession } from "@/lib/auth";
+import { verifyKioskHeaders } from "@/lib/kiosk-auth";
 import { getDb, getOrCreateAttempt } from "@/lib/store";
 import { ExamArenaClient } from "@/components/ExamArenaClient";
 
@@ -37,7 +39,18 @@ export default async function ExamPage({
 
   const violations = db.violations.filter((v) => v.attemptId === attempt.id);
   const reqHeaders = await headers();
-  const isSecureBrowserClient = reqHeaders.get("x-codesoch-kiosk") === "1";
+  const isSecureBrowserClient = verifyKioskHeaders(reqHeaders);
+
+  const host = reqHeaders.get("host") || "localhost:3000";
+  const proto = reqHeaders.get("x-forwarded-proto") || "http";
+  const mobileCamUrl =
+    exam.requireMobileCam && attempt.mobileCamToken
+      ? `${proto}://${host}/proctor/mobile/${attempt.mobileCamToken}`
+      : "";
+  const mobileQrDataUrl =
+    exam.requireMobileCam && mobileCamUrl
+      ? await QRCode.toDataURL(mobileCamUrl, { width: 160, margin: 1 }).catch(() => "")
+      : "";
 
   return (
     <ExamArenaClient
@@ -46,6 +59,8 @@ export default async function ExamPage({
       initialAttempt={attempt}
       initialViolations={violations}
       isSecureBrowserClient={isSecureBrowserClient}
+      mobileCamUrl={mobileCamUrl}
+      mobileQrDataUrl={mobileQrDataUrl}
     />
   );
 }

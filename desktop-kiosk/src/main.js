@@ -1,4 +1,5 @@
 const path = require("path");
+const crypto = require("crypto");
 const {
   app,
   BrowserWindow,
@@ -160,14 +161,23 @@ function createWindow() {
     }
   );
 
-  // Attach verified kiosk headers to CodeSoch server requests
+const KIOSK_SHARED_SECRET =
+  process.env.KIOSK_HMAC_SECRET || "codesoch-kiosk-hmac-v1-sudhir-tutorials-2026";
+
+  // Attach signed rolling HMAC kiosk token to CodeSoch server requests
   session.defaultSession.webRequest.onBeforeSendHeaders(
     { urls: ["http://*/*", "https://*/*"] },
     (details, callback) => {
       try {
         const reqOrigin = new URL(details.url).origin;
         if (reqOrigin === allowedOrigin) {
-          details.requestHeaders["X-CodeSoch-Kiosk"] = "1";
+          const ts = String(Date.now());
+          const sig = crypto
+            .createHmac("sha256", KIOSK_SHARED_SECRET)
+            .update(`${ts}:codesoch-kiosk-v1`)
+            .digest("hex");
+          details.requestHeaders["X-CodeSoch-Kiosk-Ts"] = ts;
+          details.requestHeaders["X-CodeSoch-Kiosk-Sig"] = sig;
           details.requestHeaders["X-CodeSoch-Kiosk-Version"] = app.getVersion();
         }
       } catch {

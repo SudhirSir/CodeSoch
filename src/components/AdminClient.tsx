@@ -22,6 +22,7 @@ import {
   X,
 } from "lucide-react";
 import { runProctorAIPipeline } from "@/lib/proctor-ai";
+import { findHighestPlagiarismMatches } from "@/lib/plagiarism";
 import type {
   AuditLog,
   College,
@@ -184,7 +185,9 @@ export function AdminClient({
   const [exRequireCamera, setExRequireCamera] = useState(true);
   const [exRequireMicrophone, setExRequireMicrophone] = useState(true);
   const [exRequireSecureBrowser, setExRequireSecureBrowser] = useState(false);
+  const [exRequireMobileCam, setExRequireMobileCam] = useState(false);
   const [inspectAttempt, setInspectAttempt] = useState<ExamAttempt | null>(null);
+  const [replayIdx, setReplayIdx] = useState<number>(0);
   const [exCollegeId, setExCollegeId] = useState(
     assignedCollegeId ?? initialColleges[0]?.id ?? ""
   );
@@ -344,6 +347,7 @@ export function AdminClient({
         requireCamera: exRequireCamera,
         requireMicrophone: exRequireMicrophone,
         requireSecureBrowser: exRequireSecureBrowser,
+        requireMobileCam: exRequireMobileCam,
       }),
     });
     const data = await res.json();
@@ -1190,6 +1194,7 @@ export function AdminClient({
                 ["Live Camera Proctor", exRequireCamera, setExRequireCamera],
                 ["Live Voice Proctor", exRequireMicrophone, setExRequireMicrophone],
                 ["Require Secure Browser (.exe)", exRequireSecureBrowser, setExRequireSecureBrowser],
+                ["Mobile Secondary Camera (QR)", exRequireMobileCam, setExRequireMobileCam],
               ].map(([label, val, setter]) => (
                 <label
                   key={label as string}
@@ -1357,7 +1362,10 @@ export function AdminClient({
                           <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => setInspectAttempt(a)}
+                              onClick={() => {
+                                setReplayIdx(0);
+                                setInspectAttempt(a);
+                              }}
                               className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100"
                               title="View AI integrity report, gaze tracking & screenshot proofs"
                             >
@@ -1944,6 +1952,17 @@ export function AdminClient({
         );
         const ai = runProctorAIPipeline(attViolations);
         const proofs = attViolations.filter((v) => Boolean(v.evidenceImage));
+        const peerAttempts = attempts.filter(
+          (a) => a.examId === inspectAttempt.examId
+        );
+        const plagiarismMatches = findHighestPlagiarismMatches({
+          targetAttemptId: inspectAttempt.id,
+          targetAnswers: inspectAttempt.answers ?? {},
+          peerAttempts,
+        });
+        const replayList = inspectAttempt.codeReplay ?? [];
+        const activeSnap = replayList[Math.min(replayIdx, Math.max(0, replayList.length - 1))];
+        const mobileSnaps = inspectAttempt.mobileSnapshots ?? [];
         const verdictStyle =
           ai.verdict === "HIGH_RISK_CHEATING"
             ? "border-red-200 bg-red-50 text-red-800"
@@ -2092,6 +2111,153 @@ export function AdminClient({
                           </div>
                         </div>
                       </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* ID Verification Selfie & Single-Device IP Info */}
+              <div className="mt-5 grid gap-4 md:grid-cols-2">
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <div className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-600">
+                    ID Selfie Verification
+                  </div>
+                  {inspectAttempt.idPhotoSnapshot ? (
+                    <div className="flex items-center gap-3">
+                      <a href={inspectAttempt.idPhotoSnapshot} target="_blank" rel="noreferrer">
+                        <img
+                          src={inspectAttempt.idPhotoSnapshot}
+                          alt="Verified ID Selfie"
+                          className="h-20 w-28 rounded-lg border border-emerald-300 object-cover"
+                        />
+                      </a>
+                      <div className="text-xs text-slate-700">
+                        <div className="font-bold text-emerald-700">Verified at Entry</div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          {inspectAttempt.idVerifiedAt
+                            ? new Date(inspectAttempt.idVerifiedAt).toLocaleString()
+                            : "—"}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-xs text-slate-500">
+                      No ID selfie captured yet for this attempt.
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs">
+                  <div className="mb-2 font-bold uppercase tracking-wider text-slate-600">
+                    Single-Device &amp; Network Integrity
+                  </div>
+                  <div className="space-y-1 text-slate-700">
+                    <div>
+                      <strong>Start IP:</strong>{" "}
+                      <span className="font-mono">{inspectAttempt.startIp ?? "—"}</span>
+                    </div>
+                    <div>
+                      <strong>Last IP:</strong>{" "}
+                      <span className="font-mono">{inspectAttempt.lastIp ?? "—"}</span>
+                    </div>
+                    <div>
+                      <strong>IP Anomaly:</strong>{" "}
+                      {inspectAttempt.startIp &&
+                      inspectAttempt.lastIp &&
+                      inspectAttempt.startIp !== inspectAttempt.lastIp ? (
+                        <span className="font-bold text-red-600">Changed Mid-Exam!</span>
+                      ) : (
+                        <span className="font-semibold text-emerald-700">Consistent</span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Cross-Student Plagiarism Check */}
+              <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <div className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-600">
+                  Cross-Student Code Plagiarism Check (4-Gram Token Jaccard)
+                </div>
+                {plagiarismMatches.length === 0 ? (
+                  <div className="text-xs text-emerald-700">
+                    No high similarity (&ge;35%) matches found against peers in this exam.
+                  </div>
+                ) : (
+                  <div className="space-y-1.5">
+                    {plagiarismMatches.map((m) => (
+                      <div
+                        key={m.attemptId}
+                        className="flex items-center justify-between rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800"
+                      >
+                        <span>
+                          <strong>{m.studentName}</strong> ({m.rollNumber ?? "—"}) · Problem {m.problemId}
+                        </span>
+                        <span className="font-mono font-bold">{m.similarityPct}% match</span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Code Replay Timeline Slider */}
+              <div className="mt-5 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                <div className="mb-2 flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                    Code Replay Timeline ({replayList.length} snapshots)
+                  </span>
+                  {activeSnap && (
+                    <span className="font-mono text-[10px] text-slate-500">
+                      {new Date(activeSnap.ts).toLocaleTimeString()} · {activeSnap.len} chars
+                    </span>
+                  )}
+                </div>
+                {replayList.length === 0 ? (
+                  <div className="text-xs text-slate-500">
+                    No code replay snapshots recorded yet.
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <input
+                      type="range"
+                      min={0}
+                      max={Math.max(0, replayList.length - 1)}
+                      value={Math.min(replayIdx, Math.max(0, replayList.length - 1))}
+                      onChange={(e) => setReplayIdx(Number(e.target.value))}
+                      className="w-full accent-blue-600"
+                    />
+                    <pre className="max-h-48 overflow-auto rounded-lg bg-[#0d1117] p-3 font-mono text-[11px] leading-5 text-slate-100">
+                      {activeSnap?.code}
+                    </pre>
+                  </div>
+                )}
+              </div>
+
+              {/* Secondary Mobile Desk Camera Snapshots */}
+              <div className="mt-5">
+                <div className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-600">
+                  Mobile Desk / Side Camera Snapshots ({mobileSnaps.length})
+                </div>
+                {mobileSnaps.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-500">
+                    No secondary mobile camera snapshots uploaded.
+                  </div>
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    {mobileSnaps.slice(0, 6).map((s, idx) => (
+                      <a
+                        key={idx}
+                        href={s.image}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="overflow-hidden rounded-lg border border-slate-200 bg-black"
+                      >
+                        <img
+                          src={s.image}
+                          alt={`Mobile desk view ${idx + 1}`}
+                          className="h-28 w-full object-cover"
+                        />
+                      </a>
                     ))}
                   </div>
                 )}

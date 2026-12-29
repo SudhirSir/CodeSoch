@@ -41,6 +41,8 @@ interface ExamArenaClientProps {
   initialAttempt: ExamAttempt;
   initialViolations: ProctorViolation[];
   isSecureBrowserClient?: boolean;
+  mobileCamUrl?: string;
+  mobileQrDataUrl?: string;
 }
 
 export function ExamArenaClient({
@@ -49,6 +51,8 @@ export function ExamArenaClient({
   initialAttempt,
   initialViolations,
   isSecureBrowserClient = false,
+  mobileCamUrl = "",
+  mobileQrDataUrl = "",
 }: ExamArenaClientProps) {
   const [attempt, setAttempt] = useState<ExamAttempt>(initialAttempt);
   const [violations, setViolations] = useState<ProctorViolation[]>(initialViolations);
@@ -79,12 +83,23 @@ export function ExamArenaClient({
   const [screenWarn, setScreenWarn] = useState<string | null>(null);
   const [startError, setStartError] = useState<string | null>(null);
   const [warningBanner, setWarningBanner] = useState<string | null>(null);
+  const [idVerified, setIdVerified] = useState<boolean>(Boolean(initialAttempt.idVerified));
+  const [idPhoto, setIdPhoto] = useState<string | null>(initialAttempt.idPhotoSnapshot ?? null);
+  const [verifyingId, setVerifyingId] = useState<boolean>(false);
+  const [mobileSnapCount, setMobileSnapCount] = useState<number>(
+    initialAttempt.mobileSnapshots?.length ?? 0
+  );
 
   const STRIKE_LIMIT = 4;
   const requireCamera = exam.requireCamera ?? true;
   const requireMicrophone = exam.requireMicrophone ?? true;
+  const requireMobileCam = Boolean(exam.requireMobileCam);
   const needsMedia = requireCamera || requireMicrophone;
-  const canStartExam = pledged && (!needsMedia || mediaReady) && screenReady;
+  const canStartExam =
+    pledged &&
+    (!needsMedia || mediaReady) &&
+    screenReady &&
+    (!requireMobileCam || mobileSnapCount > 0);
 
   const isFinalized =
     attempt.status === "SUBMITTED" || attempt.status === "AUTO_SUBMITTED";
@@ -92,6 +107,32 @@ export function ExamArenaClient({
   useEffect(() => {
     setScan(runEnvironmentScan());
   }, []);
+
+  // Poll mobile secondary camera pairing before exam starts when enabled
+  useEffect(() => {
+    if (started || isFinalized || !requireMobileCam || !initialAttempt.mobileCamToken) {
+      return;
+    }
+    let cancelled = false;
+    const checkPair = async () => {
+      try {
+        const res = await fetch(`/api/proctor/mobile/${initialAttempt.mobileCamToken}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        if (!cancelled && typeof data.snapshotCount === "number") {
+          setMobileSnapCount(data.snapshotCount);
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    };
+    checkPair();
+    const timer = window.setInterval(checkPair, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [started, isFinalized, requireMobileCam, initialAttempt.mobileCamToken]);
 
   useEffect(() => {
     return () => {
@@ -222,6 +263,88 @@ export function ExamArenaClient({
     return () => window.clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [started, isFinalized]);
+
+  // Continuous heartbeat: Single-Device Session Lock + IP Anomaly + Code Replay Snapshots
+  useEffect(() => {
+    if (!started || isFinalized) return;
+    const sendBeat = async () => {
+      const p = problems.find((x) => x.id === selectedProbId) ?? problems[0];
+      const curCode = p ? codeMap[`${p.id}:${language}`] ?? p.starterJs : "";
+      try {
+        const res = await fetch(`/api/exams/${exam.id}/heartbeat`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            attemptId: attempt.id,
+            problemId: p?.id,
+            code: curCode,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (typeof data.mobileSnapshotCount === "number") {
+            setMobileSnapCount(data.mobileSnapshotCount);
+          }
+          if (data.sessionHijacked) {
+            setWarningBanner(
+              "Security Alert: Another device logged into your account! Single-device lock violation logged."
+            );
+          } else if (data.ipChanged) {
+            setWarningBanner(
+              "Security Alert: Network/IP change detected mid-exam! Flagged for Human Review."
+            );
+          }
+        }
+      } catch {
+        // ignore transient offline beat
+      }
+    };
+    const first = window.setTimeout(sendBeat, 3000);
+    const beat = window.setInterval(sendBeat, 10000);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(beat);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [started, isFinalized, selectedProbId, language, codeMap]);
+
+  const handleCaptureIdSelfie = async () => {
+    if (!mediaStream) return;
+    setVerifyingId(true);
+    try {
+      const v = document.createElement("video");
+      v.srcObject = mediaStream;
+      v.muted = true;
+      await v.play();
+      await new Promise((r) => setTimeout(r, 250));
+      const c = document.createElement("canvas");
+      c.width = 320;
+      c.height = 240;
+      const ctx = c.getContext("2d");
+      if (!ctx) return;
+      ctx.drawImage(v, 0, 0, 320, 240);
+      ctx.fillStyle = "rgba(0,0,0,0.7)";
+      ctx.fillRect(0, 212, 320, 28);
+      ctx.fillStyle = "#34d399";
+      ctx.font = "bold 11px monospace";
+      ctx.fillText(`ID Selfie · ${new Date().toLocaleTimeString()}`, 8, 230);
+      const photoDataUrl = c.toDataURL("image/jpeg", 0.62);
+      v.pause();
+      v.srcObject = null;
+
+      const res = await fetch(`/api/exams/${exam.id}/verify-id`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ attemptId: attempt.id, photoDataUrl }),
+      });
+      if (res.ok) {
+        setIdPhoto(photoDataUrl);
+        setIdVerified(true);
+      }
+    } finally {
+      setVerifyingId(false);
+    }
+  };
 
   const handleViolation = async (payload: {
     type: ViolationType;
@@ -363,7 +486,7 @@ export function ExamArenaClient({
             web browser.
           </p>
           <div className="mt-5 rounded-xl border border-surface-700 bg-surface-950 p-3 font-mono text-xs text-slate-300">
-            Required Header: X-CodeSoch-Kiosk: 1 (Not Detected)
+            Required: Signed HMAC Kiosk Token (Not Detected)
           </div>
           <Link
             href="/student"
@@ -628,6 +751,83 @@ export function ExamArenaClient({
                   {screenWarn}
                 </div>
               )}
+
+              {/* Feature 1: Live Selfie / ID Verification */}
+              {mediaReady && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-surface-800 pt-3">
+                  <div className="flex items-center gap-3">
+                    {idPhoto && (
+                      <img
+                        src={idPhoto}
+                        alt="ID Verification Selfie"
+                        className="h-12 w-16 rounded-lg border border-emerald-500/40 object-cover"
+                      />
+                    )}
+                    <div>
+                      <div className="text-xs font-semibold text-white">
+                        Live Selfie / ID Verification
+                      </div>
+                      <p className="text-[11px] text-slate-400">
+                        Captures your reference photo for Admin/Faculty identity comparison.
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={verifyingId}
+                    onClick={handleCaptureIdSelfie}
+                    className={`rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+                      idVerified
+                        ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                        : "bg-blue-600 text-white hover:bg-blue-500"
+                    }`}
+                  >
+                    {verifyingId
+                      ? "Capturing..."
+                      : idVerified
+                      ? "ID Verified (Retake)"
+                      : "Capture ID Selfie"}
+                  </button>
+                </div>
+              )}
+
+              {/* Feature 4: Secondary Mobile Desk Camera (QR Code) */}
+              {requireMobileCam && mobileQrDataUrl && (
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-surface-800 pt-3">
+                  <div className="space-y-0.5">
+                    <div className="text-xs font-semibold text-white">
+                      Mobile Desk / Side Camera (Required QR Pair)
+                    </div>
+                    <p className="text-[11px] text-slate-400">
+                      Scan with your phone to stream desk &amp; side-angle snapshots before starting the exam.
+                      {mobileSnapCount > 0 ? (
+                        <span className="ml-1.5 font-semibold text-emerald-300">
+                          Paired ({mobileSnapCount} snaps received)
+                        </span>
+                      ) : (
+                        <span className="ml-1.5 font-semibold text-amber-300">
+                          Waiting for first snapshot...
+                        </span>
+                      )}
+                    </p>
+                    {mobileCamUrl && (
+                      <a
+                        href={mobileCamUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-block font-mono text-[10px] text-brand-400 hover:underline"
+                      >
+                        {mobileCamUrl}
+                      </a>
+                    )}
+                  </div>
+                  <img
+                    src={mobileQrDataUrl}
+                    alt="Mobile proctor QR code"
+                    className="h-20 w-20 rounded-lg border border-surface-700 bg-white p-1"
+                  />
+                </div>
+              )}
             </div>
           )}
 
@@ -670,6 +870,18 @@ export function ExamArenaClient({
               {screenReady ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
               Screen Share {screenReady ? "Ready" : "Required"}
             </span>
+            {requireMobileCam && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-3 py-1 ${
+                  mobileSnapCount > 0
+                    ? "bg-emerald-500/15 text-emerald-300"
+                    : "bg-red-500/15 text-red-300"
+                }`}
+              >
+                {mobileSnapCount > 0 ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
+                Mobile Camera {mobileSnapCount > 0 ? "Paired" : "Required"}
+              </span>
+            )}
             <span
               className={`inline-flex items-center gap-1 rounded-full px-3 py-1 ${
                 pledged
@@ -696,6 +908,8 @@ export function ExamArenaClient({
             <Maximize2 className="h-4 w-4" />
             {canStartExam
               ? `Lock Fullscreen & Start Proctored Exam (${exam.durationMin} mins)`
+              : requireMobileCam && mobileSnapCount === 0
+              ? "Complete Permissions & Pair Mobile Camera to Start"
               : "Enable Camera, Mic & Entire Screen Share to Start"}
           </button>
         </div>

@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
@@ -81,6 +82,7 @@ export async function POST(req: Request) {
       redirectTo = getHomePathForRole(user.role, [...enabledModules]);
     }
 
+    const sid = crypto.randomBytes(8).toString("hex");
     const token = signSession({
       userId: user.id,
       email: user.email,
@@ -90,11 +92,16 @@ export async function POST(req: Request) {
       collegeName,
       enabledModules: [...enabledModules],
       activePortal,
+      sid,
     });
 
     updateDb((state) => {
       const target = state.users.find((u) => u.id === user.id);
-      if (target) target.lastLoginAt = new Date().toISOString();
+      if (target) {
+        target.lastLoginAt = new Date().toISOString();
+        target.activeSessionId = sid;
+        target.lastLoginIp = ip;
+      }
       addAuditLog(state, {
         collegeId: user.collegeId,
         userId: user.id,

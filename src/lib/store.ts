@@ -1065,6 +1065,7 @@ export function createExamRecord(input: {
   requireCamera?: boolean;
   requireMicrophone?: boolean;
   requireSecureBrowser?: boolean;
+  requireMobileCam?: boolean;
   problemIds: string[];
 }): ExamConfig {
   let created!: ExamConfig;
@@ -1087,6 +1088,7 @@ export function createExamRecord(input: {
       requireCamera: input.requireCamera ?? true,
       requireMicrophone: input.requireMicrophone ?? true,
       requireSecureBrowser: input.requireSecureBrowser ?? false,
+      requireMobileCam: input.requireMobileCam ?? false,
       status: "LIVE",
       problemIds: input.problemIds,
       startsAt: nowIso(-5),
@@ -1186,6 +1188,8 @@ export function logViolationRecord(input: {
         "SCREEN_SHARE_STOPPED",
         "SYNTHETIC_INPUT_DETECTED",
         "AUTO_TYPER_DETECTED",
+        "IP_CHANGED",
+        "MULTIPLE_DEVICE_LOGIN",
       ];
 
       if (CAMERA_TYPES.includes(input.type)) {
@@ -1245,6 +1249,9 @@ export function getOrCreateAttempt(input: {
     );
     if (existing) {
       existing.lastHeartbeat = new Date().toISOString();
+      if (!existing.mobileCamToken) {
+        existing.mobileCamToken = `mcam_${crypto.randomBytes(8).toString("hex")}`;
+      }
       result = { ...existing };
       return;
     }
@@ -1263,6 +1270,7 @@ export function getOrCreateAttempt(input: {
       startedAt: new Date().toISOString(),
       lastHeartbeat: new Date().toISOString(),
       answers: {},
+      mobileCamToken: `mcam_${crypto.randomBytes(8).toString("hex")}`,
     };
     db.attempts.unshift(created);
     result = { ...created };

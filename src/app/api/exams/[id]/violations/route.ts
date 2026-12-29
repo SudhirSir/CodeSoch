@@ -29,6 +29,8 @@ const violationSchema = z.object({
     "SCREEN_SHARE_STOPPED",
     "SYNTHETIC_INPUT_DETECTED",
     "AUTO_TYPER_DETECTED",
+    "IP_CHANGED",
+    "MULTIPLE_DEVICE_LOGIN",
   ]),
   severity: z.enum(["LOW", "MEDIUM", "HIGH", "CRITICAL"]),
   message: z.string().min(1).max(300),

@@ -41,7 +41,9 @@ export type ViolationType =
   | "PARTIAL_SCREEN_SHARE"
   | "SCREEN_SHARE_STOPPED"
   | "SYNTHETIC_INPUT_DETECTED"
-  | "AUTO_TYPER_DETECTED";
+  | "AUTO_TYPER_DETECTED"
+  | "IP_CHANGED"
+  | "MULTIPLE_DEVICE_LOGIN";
 
 export type HumanReviewStatus = "NONE" | "PENDING" | "CLEARED" | "DISQUALIFIED";
 
@@ -90,6 +92,9 @@ export interface User {
   joiningDate?: string;
   isActive: boolean;
   lastLoginAt?: string;
+  activeSessionId?: string;
+  lastLoginIp?: string;
+  referencePhotoUrl?: string;
   createdAt: string;
 }
 
@@ -106,6 +111,7 @@ export interface SessionPayload {
   collegeName: string;
   enabledModules: TenantModule[];
   activePortal?: TenantModule;
+  sid?: string;
   exp: number;
 }
 
@@ -175,6 +181,7 @@ export interface ExamConfig {
   requireCamera?: boolean;
   requireMicrophone?: boolean;
   requireSecureBrowser?: boolean;
+  requireMobileCam?: boolean;
   status: ExamStatus;
   problemIds: string[];
   startsAt: string;
@@ -220,6 +227,19 @@ export interface ExamAttempt {
   reviewedAt?: string;
   cameraFlagCount?: number;
   voiceFlagCount?: number;
+  // Feature 1: Live Selfie / ID Verification
+  idVerified?: boolean;
+  idPhotoSnapshot?: string;
+  idVerifiedAt?: string;
+  // Feature 2: Code Replay Snapshots
+  codeReplay?: Array<{ ts: string; problemId: string; code: string; len: number }>;
+  // Feature 3: Single-Device Session Lock + IP Anomaly
+  startIp?: string;
+  lastIp?: string;
+  sessionId?: string;
+  // Feature 4: Mobile Secondary Camera (QR side/desk view)
+  mobileCamToken?: string;
+  mobileSnapshots?: Array<{ ts: string; image: string }>;
 }
 
 export interface Submission {

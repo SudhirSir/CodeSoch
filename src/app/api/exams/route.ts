@@ -17,6 +17,7 @@ const createExamSchema = z.object({
   requireCamera: z.boolean().default(true),
   requireMicrophone: z.boolean().default(true),
   requireSecureBrowser: z.boolean().default(false),
+  requireMobileCam: z.boolean().default(false),
   problemIds: z.array(z.string()).min(1),
 });
 
