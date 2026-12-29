@@ -49,6 +49,7 @@ export function FacultyClient({
   const [requireSingleMonitor, setRequireSingleMonitor] = useState(true);
   const [requireCamera, setRequireCamera] = useState(true);
   const [requireMicrophone, setRequireMicrophone] = useState(true);
+  const [requireSecureBrowser, setRequireSecureBrowser] = useState(false);
   const [creating, setCreating] = useState(false);
 
   const refreshMonitor = async (examId = selectedExamId) => {
@@ -119,6 +120,7 @@ export function FacultyClient({
           requireSingleMonitor,
           requireCamera,
           requireMicrophone,
+          requireSecureBrowser,
           problemIds: selectedProbs,
         }),
       });
@@ -260,6 +262,7 @@ export function FacultyClient({
               ["Single Monitor", requireSingleMonitor, setRequireSingleMonitor],
               ["Live Camera Proctor", requireCamera, setRequireCamera],
               ["Live Voice Proctor", requireMicrophone, setRequireMicrophone],
+              ["Require Secure Browser (.exe)", requireSecureBrowser, setRequireSecureBrowser],
             ].map(([label, val, setter]) => (
               <label
                 key={label as string}

@@ -40,6 +40,7 @@ interface ExamArenaClientProps {
   problems: (Problem & { hiddenCount?: number })[];
   initialAttempt: ExamAttempt;
   initialViolations: ProctorViolation[];
+  isSecureBrowserClient?: boolean;
 }
 
 export function ExamArenaClient({
@@ -47,6 +48,7 @@ export function ExamArenaClient({
   problems,
   initialAttempt,
   initialViolations,
+  isSecureBrowserClient = false,
 }: ExamArenaClientProps) {
   const [attempt, setAttempt] = useState<ExamAttempt>(initialAttempt);
   const [violations, setViolations] = useState<ProctorViolation[]>(initialViolations);
@@ -341,6 +343,39 @@ export function ExamArenaClient({
 
   const mins = Math.floor(secondsLeft / 60);
   const secs = secondsLeft % 60;
+
+  // Hard server-verified gate when exam requires CodeSoch Secure Browser (.exe)
+  if (exam.requireSecureBrowser && !isSecureBrowserClient && !isFinalized) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16">
+        <div className="rounded-2xl border border-red-500/40 bg-surface-900 p-8 text-center shadow-2xl">
+          <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-red-500/15 text-red-400">
+            <Lock className="h-7 w-7" />
+          </div>
+          <h1 className="text-2xl font-bold text-white">
+            CodeSoch Secure Browser Required
+          </h1>
+          <p className="mt-2 text-sm text-slate-300">
+            <strong>{exam.title}</strong> requires OS-level lockdown (capture
+            protection, single-app mode, and blocked remote/script tools).
+            Please open this exam inside{" "}
+            <strong>CodeSoch Secure Browser (.exe)</strong> instead of a normal
+            web browser.
+          </p>
+          <div className="mt-5 rounded-xl border border-surface-700 bg-surface-950 p-3 font-mono text-xs text-slate-300">
+            Required Header: X-CodeSoch-Kiosk: 1 (Not Detected)
+          </div>
+          <Link
+            href="/student"
+            className="mt-6 inline-flex items-center gap-2 rounded-xl bg-brand-600 px-6 py-3 text-sm font-semibold text-white transition hover:bg-brand-500"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            Back to Student Portal
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   // Finalized summary screen
   if (isFinalized) {

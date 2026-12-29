@@ -183,6 +183,7 @@ export function AdminClient({
   const [exRequireSingleMonitor, setExRequireSingleMonitor] = useState(true);
   const [exRequireCamera, setExRequireCamera] = useState(true);
   const [exRequireMicrophone, setExRequireMicrophone] = useState(true);
+  const [exRequireSecureBrowser, setExRequireSecureBrowser] = useState(false);
   const [inspectAttempt, setInspectAttempt] = useState<ExamAttempt | null>(null);
   const [exCollegeId, setExCollegeId] = useState(
     assignedCollegeId ?? initialColleges[0]?.id ?? ""
@@ -342,6 +343,7 @@ export function AdminClient({
         requireSingleMonitor: exRequireSingleMonitor,
         requireCamera: exRequireCamera,
         requireMicrophone: exRequireMicrophone,
+        requireSecureBrowser: exRequireSecureBrowser,
       }),
     });
     const data = await res.json();
@@ -1187,6 +1189,7 @@ export function AdminClient({
                 ["Single Monitor", exRequireSingleMonitor, setExRequireSingleMonitor],
                 ["Live Camera Proctor", exRequireCamera, setExRequireCamera],
                 ["Live Voice Proctor", exRequireMicrophone, setExRequireMicrophone],
+                ["Require Secure Browser (.exe)", exRequireSecureBrowser, setExRequireSecureBrowser],
               ].map(([label, val, setter]) => (
                 <label
                   key={label as string}

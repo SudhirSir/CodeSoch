@@ -1064,6 +1064,7 @@ export function createExamRecord(input: {
   requireSingleMonitor: boolean;
   requireCamera?: boolean;
   requireMicrophone?: boolean;
+  requireSecureBrowser?: boolean;
   problemIds: string[];
 }): ExamConfig {
   let created!: ExamConfig;
@@ -1085,6 +1086,7 @@ export function createExamRecord(input: {
       requireSingleMonitor: input.requireSingleMonitor,
       requireCamera: input.requireCamera ?? true,
       requireMicrophone: input.requireMicrophone ?? true,
+      requireSecureBrowser: input.requireSecureBrowser ?? false,
       status: "LIVE",
       problemIds: input.problemIds,
       startsAt: nowIso(-5),

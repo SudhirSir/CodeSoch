@@ -174,6 +174,7 @@ export interface ExamConfig {
   requireSingleMonitor: boolean;
   requireCamera?: boolean;
   requireMicrophone?: boolean;
+  requireSecureBrowser?: boolean;
   status: ExamStatus;
   problemIds: string[];
   startsAt: string;

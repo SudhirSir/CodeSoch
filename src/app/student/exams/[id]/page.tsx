@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { assertTenantAccess, getSession } from "@/lib/auth";
 import { getDb, getOrCreateAttempt } from "@/lib/store";
@@ -35,6 +36,8 @@ export default async function ExamPage({
     }));
 
   const violations = db.violations.filter((v) => v.attemptId === attempt.id);
+  const reqHeaders = await headers();
+  const isSecureBrowserClient = reqHeaders.get("x-codesoch-kiosk") === "1";
 
   return (
     <ExamArenaClient
@@ -42,6 +45,7 @@ export default async function ExamPage({
       problems={problems}
       initialAttempt={attempt}
       initialViolations={violations}
+      isSecureBrowserClient={isSecureBrowserClient}
     />
   );
 }
