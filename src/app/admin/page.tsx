@@ -30,6 +30,11 @@ export default async function AdminPage() {
   const attempts = isSuper
     ? db.attempts
     : db.attempts.filter((a) => a.collegeId === session.collegeId);
+  const violations = isSuper
+    ? db.violations
+    : db.violations.filter((v) =>
+        exams.some((e) => e.id === v.examId)
+      );
   const problems = db.problems.map((p) => ({
     id: p.id,
     title: p.title,
@@ -64,6 +69,7 @@ export default async function AdminPage() {
           initialInquiries={inquiries}
           initialExams={exams}
           initialAttempts={attempts}
+          initialViolations={violations}
           initialProblems={problems}
           initialCustomQuestions={customQuestions}
           productStats={productStats}

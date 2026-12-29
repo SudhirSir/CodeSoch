@@ -66,9 +66,18 @@ export function ProctorGuard({
   useEffect(() => {
     if (!active) return;
 
+    const suppressExitUntilRef = { value: 0 };
+    const isSuppressed = () =>
+      Date.now() < suppressExitUntilRef.value ||
+      Boolean(
+        (window as unknown as { __codesochScreenPickerOpen?: boolean })
+          .__codesochScreenPickerOpen
+      );
+
     // 1. Visibility change (Tab switch)
     const onVisibility = () => {
       if (document.hidden) {
+        if (isSuppressed()) return;
         blurStartRef.current = Date.now();
         report(
           "TAB_SWITCH",
@@ -87,6 +96,7 @@ export function ProctorGuard({
 
     // 2. Window blur (Alt+Tab / clicking outside / second app)
     const onBlur = () => {
+      if (isSuppressed()) return;
       report(
         "WINDOW_BLUR",
         "HIGH",
@@ -98,6 +108,7 @@ export function ProctorGuard({
     // 3. Fullscreen lock check
     const onFullscreen = () => {
       if (requireFullscreen && !document.fullscreenElement) {
+        if (isSuppressed()) return;
         setFullscreenLost(true);
         report(
           "FULLSCREEN_EXIT",
@@ -123,8 +134,22 @@ export function ProctorGuard({
       );
     };
 
-    // 5. DevTools & unauthorized shortcut block
+    // 5. DevTools, synthetic script & unauthorized shortcut block
     const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.isTrusted) {
+        e.preventDefault();
+        e.stopPropagation();
+        report(
+          "SYNTHETIC_INPUT_DETECTED",
+          "CRITICAL",
+          "Blocked synthetic/scripted keypress event (auto-answer script suspected).",
+          true,
+          { key: e.key, flaggedForHumanReview: true },
+          5000
+        );
+        return;
+      }
+
       const key = e.key.toLowerCase();
       const ctrlOrMeta = e.ctrlKey || e.metaKey;
 
@@ -147,6 +172,8 @@ export function ProctorGuard({
 
       if (key === "printscreen") {
         e.preventDefault();
+        // Suppress cascading false FULLSCREEN_EXIT / WINDOW_BLUR from same screenshot action
+        suppressExitUntilRef.value = Date.now() + 3000;
         report(
           "SCREEN_SHARE_ATTEMPT",
           "HIGH",
@@ -210,17 +237,20 @@ export function ProctorGuard({
       }
     }, 5000);
 
-    // 7. Intercept getDisplayMedia calls inside page context
+    // 7. Intercept unauthorized getDisplayMedia calls (allow only official proctor share)
     let origGetDisplayMedia: MediaDevices["getDisplayMedia"] | undefined;
     if (detectScreenShare && navigator.mediaDevices?.getDisplayMedia) {
       origGetDisplayMedia = navigator.mediaDevices.getDisplayMedia.bind(
         navigator.mediaDevices
       );
-      navigator.mediaDevices.getDisplayMedia = async () => {
+      navigator.mediaDevices.getDisplayMedia = async (constraints) => {
+        if ((window as unknown as { __codesochAllowScreenShare?: boolean }).__codesochAllowScreenShare) {
+          return origGetDisplayMedia!(constraints);
+        }
         report(
           "SCREEN_SHARE_ATTEMPT",
           "CRITICAL",
-          "Screen sharing API call blocked during proctored exam!",
+          "Unauthorized screen sharing API call blocked during proctored exam!",
           true
         );
         throw new DOMException(

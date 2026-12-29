@@ -38,7 +38,7 @@ export function FacultyClient({
     "Timed proctored coding assessment with fullscreen lock and extension scanning."
   );
   const [durationMin, setDurationMin] = useState(60);
-  const [maxStrikes, setMaxStrikes] = useState(3);
+  const [maxStrikes, setMaxStrikes] = useState(4);
   const [selectedProbs, setSelectedProbs] = useState<string[]>(
     problems.slice(0, 2).map((p) => p.id)
   );
@@ -47,6 +47,8 @@ export function FacultyClient({
   const [detectExtensions, setDetectExtensions] = useState(true);
   const [detectScreenShare, setDetectScreenShare] = useState(true);
   const [requireSingleMonitor, setRequireSingleMonitor] = useState(true);
+  const [requireCamera, setRequireCamera] = useState(true);
+  const [requireMicrophone, setRequireMicrophone] = useState(true);
   const [creating, setCreating] = useState(false);
 
   const refreshMonitor = async (examId = selectedExamId) => {
@@ -73,6 +75,29 @@ export function FacultyClient({
     }
   };
 
+  const handleReviewDecision = async (
+    attemptId: string,
+    decision: "CLEARED" | "DISQUALIFIED"
+  ) => {
+    const notes =
+      decision === "DISQUALIFIED"
+        ? "Confirmed violation during human proctor review."
+        : "Reviewed telemetry — cleared by faculty proctor.";
+    const res = await fetch(`/api/exams/${selectedExamId}/review`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ attemptId, decision, notes }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data.attempt) {
+        setAttempts((prev) =>
+          prev.map((a) => (a.id === attemptId ? data.attempt : a))
+        );
+      }
+    }
+  };
+
   const handleCreateExam = async (e: React.FormEvent) => {
     e.preventDefault();
     if (selectedProbs.length === 0) return;
@@ -92,6 +117,8 @@ export function FacultyClient({
           detectExtensions,
           detectScreenShare,
           requireSingleMonitor,
+          requireCamera,
+          requireMicrophone,
           problemIds: selectedProbs,
         }),
       });
@@ -113,6 +140,9 @@ export function FacultyClient({
   const examViolations = violations.filter((v) => v.examId === currentExam?.id);
   const flaggedCount = examAttempts.filter(
     (a) => a.status === "FLAGGED" || a.status === "AUTO_SUBMITTED"
+  ).length;
+  const humanReviewCount = examAttempts.filter(
+    (a) => a.needsHumanReview && a.reviewStatus !== "CLEARED"
   ).length;
 
   return (
@@ -221,13 +251,15 @@ export function FacultyClient({
             />
           </div>
 
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {[
               ["Fullscreen Lock", requireFullscreen, setRequireFullscreen],
               ["Block Copy/Paste", blockCopyPaste, setBlockCopyPaste],
               ["Extension Scan", detectExtensions, setDetectExtensions],
               ["Screen-Share Guard", detectScreenShare, setDetectScreenShare],
               ["Single Monitor", requireSingleMonitor, setRequireSingleMonitor],
+              ["Live Camera Proctor", requireCamera, setRequireCamera],
+              ["Live Voice Proctor", requireMicrophone, setRequireMicrophone],
             ].map(([label, val, setter]) => (
               <label
                 key={label as string}
@@ -320,7 +352,7 @@ export function FacultyClient({
       </div>
 
       {/* Stats */}
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <div className="flex items-center justify-between text-xs text-slate-500">
             <span>Active / Recorded Attempts</span>
@@ -328,6 +360,15 @@ export function FacultyClient({
           </div>
           <div className="mt-2 text-3xl font-bold text-slate-950">
             {examAttempts.length}
+          </div>
+        </div>
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-5">
+          <div className="flex items-center justify-between text-xs text-amber-800">
+            <span>Human Review Needed</span>
+            <ShieldAlert className="h-4 w-4 text-amber-600" />
+          </div>
+          <div className="mt-2 text-3xl font-bold text-amber-800">
+            {humanReviewCount}
           </div>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
@@ -383,6 +424,33 @@ export function FacultyClient({
                         <div className="font-mono text-[11px] text-slate-500">
                           {att.rollNumber ?? "—"}
                         </div>
+                        {(att.needsHumanReview || att.reviewStatus === "CLEARED" || att.reviewStatus === "DISQUALIFIED") && (
+                          <div className="mt-1 flex flex-wrap gap-1">
+                            {att.reviewStatus === "CLEARED" ? (
+                              <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-800">
+                                Cleared
+                              </span>
+                            ) : att.reviewStatus === "DISQUALIFIED" ? (
+                              <span className="rounded bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-800">
+                                Disqualified
+                              </span>
+                            ) : (
+                              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                Human Review
+                              </span>
+                            )}
+                            {(att.voiceFlagCount ?? 0) > 0 && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                                {att.voiceFlagCount} voice
+                              </span>
+                            )}
+                            {(att.cameraFlagCount ?? 0) > 0 && (
+                              <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">
+                                {att.cameraFlagCount} cam
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3 pr-3">
                         <span
@@ -406,32 +474,61 @@ export function FacultyClient({
                         <span
                           className={`font-bold ${
                             att.riskScore >= 60
-                              ? "text-red-400"
+                              ? "text-red-600"
                               : att.riskScore >= 30
                               ? "text-amber-700"
                               : "text-emerald-700"
                           }`}
                         >
-                          {att.riskScore}/100
+                          {att.riskScore}%
                         </span>
                       </td>
                       <td className="py-3 pr-3 font-mono text-slate-700">
                         {att.score}/{att.maxScore}
                       </td>
                       <td className="py-3">
-                        {att.status === "IN_PROGRESS" ||
-                        att.status === "FLAGGED" ? (
-                          <button
-                            onClick={() => handleForceSubmit(att.id)}
-                            className="rounded-lg border border-red-500/30 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-500/20"
-                          >
-                            Force Submit
-                          </button>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
-                            <CheckCircle2 className="h-3.5 w-3.5" /> Locked
-                          </span>
-                        )}
+                        <div className="flex flex-wrap gap-1.5">
+                          {(att.status === "IN_PROGRESS" ||
+                            att.status === "FLAGGED") && (
+                            <button
+                              onClick={() => handleForceSubmit(att.id)}
+                              className="rounded-lg border border-red-500/30 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 hover:bg-red-500/20"
+                            >
+                              Force Submit
+                            </button>
+                          )}
+                          {att.needsHumanReview &&
+                            att.reviewStatus !== "CLEARED" &&
+                            att.reviewStatus !== "DISQUALIFIED" && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleReviewDecision(att.id, "CLEARED")
+                                  }
+                                  className="rounded-lg border border-emerald-300 bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                                >
+                                  Clear
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleReviewDecision(att.id, "DISQUALIFIED")
+                                  }
+                                  className="rounded-lg border border-red-300 bg-red-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-red-700"
+                                >
+                                  Disqualify
+                                </button>
+                              </>
+                            )}
+                          {!att.needsHumanReview &&
+                            att.status !== "IN_PROGRESS" &&
+                            att.status !== "FLAGGED" && (
+                              <span className="inline-flex items-center gap-1 text-[11px] text-slate-500">
+                                <CheckCircle2 className="h-3.5 w-3.5" /> Locked
+                              </span>
+                            )}
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -458,11 +555,33 @@ export function FacultyClient({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-semibold text-red-700">{v.type}</span>
-                    <span className="rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-800">
-                      {v.severity}
-                    </span>
+                    <div className="flex items-center gap-1">
+                      {Boolean(v.metadata?.flaggedForHumanReview) && (
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                          Human Review
+                        </span>
+                      )}
+                      <span className="rounded bg-red-50 px-1.5 py-0.5 text-[10px] font-semibold text-red-800">
+                        {v.severity}
+                      </span>
+                    </div>
                   </div>
                   <div className="mt-1 text-slate-700">{v.message}</div>
+                  {v.evidenceImage && (
+                    <a
+                      href={v.evidenceImage}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-2 block overflow-hidden rounded-lg border border-slate-200 bg-black"
+                      title="Open captured screenshot proof"
+                    >
+                      <img
+                        src={v.evidenceImage}
+                        alt={`Evidence for ${v.type}`}
+                        className="h-28 w-full object-cover"
+                      />
+                    </a>
+                  )}
                   <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
                     <span>
                       {v.studentName} ({v.rollNumber ?? "—"})

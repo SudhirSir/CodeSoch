@@ -66,25 +66,36 @@ export function BrandLogo({
   const subColor = variant === "light" ? "text-slate-500" : "text-slate-400";
 
   return (
-    <Link href={href} className="inline-flex items-center gap-2.5">
-      <CodeSochMark
-        className="h-9 w-9 shrink-0"
-        variant={variant === "light" ? "dark" : "light"}
-      />
+    <div className="inline-flex items-center gap-2.5">
+      <Link href={href} aria-label="CodeSoch Home" className="shrink-0">
+        <CodeSochMark
+          className="h-9 w-9 shrink-0"
+          variant={variant === "light" ? "dark" : "light"}
+        />
+      </Link>
       <div className="leading-none">
-        <div
-          className={`text-[17px] font-bold tracking-[-0.03em] ${titleColor}`}
+        <Link
+          href={href}
+          className={`block text-[17px] font-bold tracking-[-0.03em] ${titleColor}`}
         >
           Code<span className="text-blue-600">Soch</span>
-        </div>
+        </Link>
         {!compact && (
           <div
             className={`mt-0.5 text-[10px] font-semibold tracking-[0.06em] ${subColor}`}
           >
-            by SUDHIR TUTORIALS
+            by{" "}
+            <a
+              href="https://www.sudhirtutorials.me"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="transition hover:text-blue-600 hover:underline"
+            >
+              SUDHIR TUTORIALS
+            </a>
           </div>
         )}
       </div>
-    </Link>
+    </div>
   );
 }

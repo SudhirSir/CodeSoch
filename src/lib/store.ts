@@ -3,6 +3,7 @@ import path from "path";
 import crypto from "crypto";
 import { hashPassword } from "./auth";
 import { SDE_SHEET_PROBLEMS } from "./sde-sheet";
+import { runProctorAIPipeline } from "./proctor-ai";
 import type {
   AuditLog,
   College,
@@ -1061,6 +1062,8 @@ export function createExamRecord(input: {
   detectExtensions: boolean;
   detectScreenShare: boolean;
   requireSingleMonitor: boolean;
+  requireCamera?: boolean;
+  requireMicrophone?: boolean;
   problemIds: string[];
 }): ExamConfig {
   let created!: ExamConfig;
@@ -1080,6 +1083,8 @@ export function createExamRecord(input: {
       detectExtensions: input.detectExtensions,
       detectScreenShare: input.detectScreenShare,
       requireSingleMonitor: input.requireSingleMonitor,
+      requireCamera: input.requireCamera ?? true,
+      requireMicrophone: input.requireMicrophone ?? true,
       status: "LIVE",
       problemIds: input.problemIds,
       startsAt: nowIso(-5),
@@ -1116,6 +1121,7 @@ export function logViolationRecord(input: {
   type: ViolationType;
   severity: ViolationSeverity;
   message: string;
+  evidenceImage?: string;
   metadata?: Record<string, unknown>;
   countAsStrike: boolean;
 }): { violation: ProctorViolation; attempt: ExamAttempt | null; autoSubmitted: boolean } {
@@ -1137,26 +1143,72 @@ export function logViolationRecord(input: {
       type: input.type,
       severity: input.severity,
       message: input.message,
+      evidenceImage: input.evidenceImage,
       metadata: input.metadata,
       createdAt: new Date().toISOString(),
     };
     db.violations.unshift(violation);
 
     if (attempt && exam) {
-      if (input.countAsStrike) {
+      const strikeLimit = 4;
+      if (input.countAsStrike || input.severity !== "LOW") {
         attempt.strikes += 1;
       }
-      attempt.riskScore = Math.min(
-        100,
-        attempt.riskScore + SEVERITY_RISK_WEIGHT[input.severity]
+      const attemptViolations = db.violations.filter(
+        (v) => v.attemptId === attempt.id
       );
+      const aiPrediction = runProctorAIPipeline(attemptViolations);
+      attempt.riskScore = aiPrediction.riskPct;
       attempt.lastHeartbeat = new Date().toISOString();
 
+      const CAMERA_TYPES: ViolationType[] = [
+        "CAMERA_BLOCKED",
+        "NO_FACE_DETECTED",
+        "MULTIPLE_PERSONS_DETECTED",
+        "PHONE_DETECTED",
+        "LOOKING_AWAY_DETECTED",
+      ];
+      const VOICE_TYPES: ViolationType[] = [
+        "MIC_BLOCKED",
+        "VOICE_ACTIVITY_DETECTED",
+        "MULTIPLE_VOICES_DETECTED",
+      ];
+      const HUMAN_REVIEW_TYPES: ViolationType[] = [
+        "MULTIPLE_VOICES_DETECTED",
+        "MULTIPLE_PERSONS_DETECTED",
+        "PHONE_DETECTED",
+        "CAMERA_BLOCKED",
+        "MIC_BLOCKED",
+        "NO_FACE_DETECTED",
+        "PARTIAL_SCREEN_SHARE",
+        "SCREEN_SHARE_STOPPED",
+        "SYNTHETIC_INPUT_DETECTED",
+        "AUTO_TYPER_DETECTED",
+      ];
+
+      if (CAMERA_TYPES.includes(input.type)) {
+        attempt.cameraFlagCount = (attempt.cameraFlagCount ?? 0) + 1;
+      }
+      if (VOICE_TYPES.includes(input.type)) {
+        attempt.voiceFlagCount = (attempt.voiceFlagCount ?? 0) + 1;
+      }
       if (
-        attempt.status === "IN_PROGRESS" &&
-        attempt.strikes >= exam.maxStrikes
+        HUMAN_REVIEW_TYPES.includes(input.type) ||
+        attempt.riskScore >= 45
+      ) {
+        attempt.needsHumanReview = true;
+        if (!attempt.reviewStatus || attempt.reviewStatus === "NONE") {
+          attempt.reviewStatus = "PENDING";
+        }
+      }
+
+      if (
+        (attempt.status === "IN_PROGRESS" || attempt.status === "FLAGGED") &&
+        attempt.strikes >= strikeLimit
       ) {
         attempt.status = "AUTO_SUBMITTED";
+        attempt.needsHumanReview = true;
+        attempt.reviewStatus = "PENDING";
         attempt.submittedAt = new Date().toISOString();
         autoSubmitted = true;
         addAuditLog(db, {
@@ -1166,9 +1218,9 @@ export function logViolationRecord(input: {
           action: "EXAM_AUTO_SUBMITTED",
           entity: "ExamAttempt",
           entityId: attempt.id,
-          details: `Auto-submitted '${exam.title}' after reaching ${attempt.strikes}/${exam.maxStrikes} anti-cheat strikes.`,
+          details: `Auto-submitted & flagged '${exam.title}' after reaching ${attempt.strikes}/${strikeLimit} anti-cheat warnings.`,
         });
-      } else if (attempt.riskScore >= 50 && attempt.status === "IN_PROGRESS") {
+      } else if (attempt.riskScore >= 40 && attempt.status === "IN_PROGRESS") {
         attempt.status = "FLAGGED";
       }
       updatedAttempt = { ...attempt };
@@ -1214,4 +1266,87 @@ export function getOrCreateAttempt(input: {
     result = { ...created };
   });
   return result;
+}
+
+export function recordHumanReviewDecision(input: {
+  examId: string;
+  attemptId: string;
+  reviewerName: string;
+  reviewerId: string;
+  decision: "CLEARED" | "DISQUALIFIED";
+  notes?: string;
+}): ExamAttempt | null {
+  let updated: ExamAttempt | null = null;
+  updateDb((db) => {
+    const attempt = db.attempts.find(
+      (a) => a.id === input.attemptId && a.examId === input.examId
+    );
+    if (!attempt) return;
+    attempt.reviewStatus = input.decision;
+    attempt.needsHumanReview = input.decision !== "CLEARED";
+    attempt.reviewNotes = input.notes?.trim() || undefined;
+    attempt.reviewedBy = input.reviewerName;
+    attempt.reviewedAt = new Date().toISOString();
+    if (input.decision === "DISQUALIFIED") {
+      attempt.status = "FLAGGED";
+    }
+    addAuditLog(db, {
+      collegeId: attempt.collegeId,
+      userId: input.reviewerId,
+      userName: input.reviewerName,
+      action:
+        input.decision === "CLEARED"
+          ? "PROCTOR_REVIEW_CLEARED"
+          : "PROCTOR_REVIEW_DISQUALIFIED",
+      entity: "ExamAttempt",
+      entityId: attempt.id,
+      details: `Human review decision for ${attempt.studentName}: ${input.decision}${
+        input.notes ? ` — ${input.notes}` : ""
+      }`,
+    });
+    updated = { ...attempt };
+  });
+  return updated;
+}
+
+export function resetExamAttemptRecord(input: {
+  examId: string;
+  attemptId: string;
+  adminId: string;
+  adminName: string;
+}): { deleted: boolean; studentName?: string; examTitle?: string } {
+  let deleted = false;
+  let studentName: string | undefined;
+  let examTitle: string | undefined;
+
+  updateDb((db) => {
+    const idx = db.attempts.findIndex(
+      (a) => a.id === input.attemptId && a.examId === input.examId
+    );
+    if (idx === -1) return;
+
+    const attempt = db.attempts[idx];
+    const exam = db.exams.find((e) => e.id === input.examId);
+    studentName = attempt.studentName;
+    examTitle = exam?.title ?? input.examId;
+
+    // Remove attempt, linked violations, and linked exam submissions so student starts fresh
+    db.attempts.splice(idx, 1);
+    db.violations = db.violations.filter((v) => v.attemptId !== input.attemptId);
+    db.submissions = db.submissions.filter((s) => s.attemptId !== input.attemptId);
+
+    addAuditLog(db, {
+      collegeId: attempt.collegeId,
+      userId: input.adminId,
+      userName: input.adminName,
+      action: "EXAM_ATTEMPT_RESET",
+      entity: "ExamAttempt",
+      entityId: input.attemptId,
+      details: `Cleaned/reset test '${examTitle}' for student ${attempt.studentName} (${attempt.rollNumber ?? "—"}) so they can restart.`,
+    });
+
+    deleted = true;
+  });
+
+  return { deleted, studentName, examTitle };
 }

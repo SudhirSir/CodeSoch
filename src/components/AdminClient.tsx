@@ -6,6 +6,7 @@ import {
   Building2,
   ClipboardList,
   Download,
+  Eye,
   FilePlus2,
   FileText,
   Inbox,
@@ -13,12 +14,14 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Trash2,
   UserPlus,
   Users,
   X,
 } from "lucide-react";
+import { runProctorAIPipeline } from "@/lib/proctor-ai";
 import type {
   AuditLog,
   College,
@@ -28,6 +31,7 @@ import type {
   InquiryStatus,
   PracticeQuestion,
   PrepCategory,
+  ProctorViolation,
   PublicUser,
   Role,
   ServiceInquiry,
@@ -51,6 +55,7 @@ interface AdminClientProps {
   initialInquiries: ServiceInquiry[];
   initialExams: ExamConfig[];
   initialAttempts: ExamAttempt[];
+  initialViolations: ProctorViolation[];
   initialProblems: AdminProblemRow[];
   initialCustomQuestions: PracticeQuestion[];
   productStats: { name: string; tag: string; activeCount: number; inquiryCount: number }[];
@@ -82,6 +87,7 @@ export function AdminClient({
   initialInquiries,
   initialExams,
   initialAttempts,
+  initialViolations,
   initialProblems,
   initialCustomQuestions,
   productStats,
@@ -96,6 +102,9 @@ export function AdminClient({
   const [logs, setLogs] = useState<AuditLog[]>(initialLogs);
   const [inquiries, setInquiries] = useState<ServiceInquiry[]>(initialInquiries);
   const [exams, setExams] = useState<ExamConfig[]>(initialExams);
+  const [attempts, setAttempts] = useState<ExamAttempt[]>(initialAttempts);
+  const [resettingId, setResettingId] = useState<string | null>(null);
+  const [resetNotice, setResetNotice] = useState<string | null>(null);
   const [problems, setProblems] = useState<AdminProblemRow[]>(initialProblems);
   const [customQuestions, setCustomQuestions] = useState<PracticeQuestion[]>(
     initialCustomQuestions
@@ -166,7 +175,15 @@ export function AdminClient({
   const [exCode, setExCode] = useState("CS-402");
   const [exDesc, setExDesc] = useState("Proctored coding exam with zero-AI lock.");
   const [exMins, setExMins] = useState(60);
-  const [exStrikes, setExStrikes] = useState(3);
+  const [exStrikes, setExStrikes] = useState(4);
+  const [exRequireFullscreen, setExRequireFullscreen] = useState(true);
+  const [exBlockCopyPaste, setExBlockCopyPaste] = useState(true);
+  const [exDetectExtensions, setExDetectExtensions] = useState(true);
+  const [exDetectScreenShare, setExDetectScreenShare] = useState(true);
+  const [exRequireSingleMonitor, setExRequireSingleMonitor] = useState(true);
+  const [exRequireCamera, setExRequireCamera] = useState(true);
+  const [exRequireMicrophone, setExRequireMicrophone] = useState(true);
+  const [inspectAttempt, setInspectAttempt] = useState<ExamAttempt | null>(null);
   const [exCollegeId, setExCollegeId] = useState(
     assignedCollegeId ?? initialColleges[0]?.id ?? ""
   );
@@ -318,11 +335,13 @@ export function AdminClient({
         durationMin: exMins,
         maxStrikes: exStrikes,
         problemIds: exProbIds,
-        requireFullscreen: true,
-        blockCopyPaste: true,
-        detectExtensions: true,
-        detectScreenShare: true,
-        requireSingleMonitor: true,
+        requireFullscreen: exRequireFullscreen,
+        blockCopyPaste: exBlockCopyPaste,
+        detectExtensions: exDetectExtensions,
+        detectScreenShare: exDetectScreenShare,
+        requireSingleMonitor: exRequireSingleMonitor,
+        requireCamera: exRequireCamera,
+        requireMicrophone: exRequireMicrophone,
       }),
     });
     const data = await res.json();
@@ -480,7 +499,7 @@ export function AdminClient({
       ? exams.filter((e) => e.collegeId === collegeFilter)
       : exams;
 
-  const filteredAttempts = initialAttempts.filter((a) => {
+  const filteredAttempts = attempts.filter((a) => {
     if (isSuper && collegeFilter !== "ALL" && a.collegeId !== collegeFilter) {
       return false;
     }
@@ -489,6 +508,33 @@ export function AdminClient({
     }
     return true;
   });
+
+  const handleResetAttempt = async (attempt: ExamAttempt, examTitle: string) => {
+    const ok = window.confirm(
+      `Clean & reset "${examTitle}" for ${attempt.studentName}?\n\nThis will clear their current attempt, score, violations, and exam submissions so they can restart fresh.`
+    );
+    if (!ok) return;
+    setResettingId(attempt.id);
+    setResetNotice(null);
+    try {
+      const res = await fetch(`/api/exams/${attempt.examId}/reset-attempt`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ attemptId: attempt.id }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setResetNotice(data.error || "Could not reset attempt.");
+        return;
+      }
+      setAttempts((prev) => prev.filter((x) => x.id !== attempt.id));
+      setResetNotice(
+        data.message || `Cleaned attempt for ${attempt.studentName}.`
+      );
+    } finally {
+      setResettingId(null);
+    }
+  };
 
   const tabs = [
     ...(isSuper
@@ -621,7 +667,7 @@ export function AdminClient({
             Exam Attempts Recorded
           </div>
           <div className="mt-1.5 text-2xl font-bold text-slate-950">
-            {initialAttempts.length}
+            {attempts.length}
           </div>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-5">
@@ -1132,6 +1178,32 @@ export function AdminClient({
                 className="rounded-lg border border-slate-300 px-3 py-2 text-xs outline-none"
               />
             </div>
+            <div className="grid gap-2 sm:grid-cols-2 md:grid-cols-4">
+              {[
+                ["Fullscreen Lock", exRequireFullscreen, setExRequireFullscreen],
+                ["Block Copy/Paste", exBlockCopyPaste, setExBlockCopyPaste],
+                ["Extension Scan", exDetectExtensions, setExDetectExtensions],
+                ["Screen-Share Guard", exDetectScreenShare, setExDetectScreenShare],
+                ["Single Monitor", exRequireSingleMonitor, setExRequireSingleMonitor],
+                ["Live Camera Proctor", exRequireCamera, setExRequireCamera],
+                ["Live Voice Proctor", exRequireMicrophone, setExRequireMicrophone],
+              ].map(([label, val, setter]) => (
+                <label
+                  key={label as string}
+                  className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700"
+                >
+                  <input
+                    type="checkbox"
+                    checked={val as boolean}
+                    onChange={(e) =>
+                      (setter as (v: boolean) => void)(e.target.checked)
+                    }
+                    className="accent-blue-600"
+                  />
+                  {label as string}
+                </label>
+              ))}
+            </div>
             <div className="flex flex-wrap gap-2">
               {problems.map((p) => {
                 const picked = exProbIds.includes(p.id);
@@ -1215,6 +1287,12 @@ export function AdminClient({
             </div>
           </div>
 
+          {resetNotice && (
+            <div className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-medium text-emerald-800">
+              {resetNotice}
+            </div>
+          )}
+
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="border-b border-slate-200 text-slate-500">
@@ -1224,38 +1302,81 @@ export function AdminClient({
                   <th className="pb-2.5 pr-3 font-medium">Score</th>
                   <th className="pb-2.5 pr-3 font-medium">Strikes</th>
                   <th className="pb-2.5 pr-3 font-medium">Risk</th>
-                  <th className="pb-2.5 font-medium">Status</th>
+                  <th className="pb-2.5 pr-3 font-medium">Status</th>
+                  <th className="pb-2.5 text-right font-medium">Action</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredAttempts.map((a) => {
-                  const ex = exams.find((e) => e.id === a.examId);
-                  return (
-                    <tr key={a.id}>
-                      <td className="py-3 pr-3">
-                        <div className="font-semibold text-slate-950">{a.studentName}</div>
-                        <div className="font-mono text-[11px] text-slate-500">
-                          {a.rollNumber ?? "—"}
-                        </div>
-                      </td>
-                      <td className="py-3 pr-3 text-slate-700">
-                        {ex?.title ?? a.examId}
-                      </td>
-                      <td className="py-3 pr-3 font-mono font-bold text-slate-900">
-                        {a.score}/{a.maxScore}
-                      </td>
-                      <td className="py-3 pr-3 font-mono text-slate-600">{a.strikes}</td>
-                      <td className="py-3 pr-3 font-mono font-semibold text-amber-700">
-                        {a.riskScore}/100
-                      </td>
-                      <td className="py-3">
-                        <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-semibold text-slate-700">
-                          {a.status.replace("_", " ")}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
+                {filteredAttempts.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={7}
+                      className="py-10 text-center text-xs text-slate-500"
+                    >
+                      No exam attempts recorded for the current filter.
+                    </td>
+                  </tr>
+                ) : (
+                  filteredAttempts.map((a) => {
+                    const ex = exams.find((e) => e.id === a.examId);
+                    const examTitle = ex?.title ?? a.examId;
+                    return (
+                      <tr key={a.id}>
+                        <td className="py-3 pr-3">
+                          <div className="font-semibold text-slate-950">{a.studentName}</div>
+                          <div className="font-mono text-[11px] text-slate-500">
+                            {a.rollNumber ?? "—"}
+                          </div>
+                        </td>
+                        <td className="py-3 pr-3 text-slate-700">
+                          {examTitle}
+                        </td>
+                        <td className="py-3 pr-3 font-mono font-bold text-slate-900">
+                          {a.score}/{a.maxScore}
+                        </td>
+                        <td className="py-3 pr-3 font-mono text-slate-600">{a.strikes}</td>
+                        <td className="py-3 pr-3 font-mono font-semibold text-amber-700">
+                          {a.riskScore}%
+                        </td>
+                        <td className="py-3 pr-3">
+                          <div className="flex flex-wrap items-center gap-1">
+                            <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[10px] font-semibold text-slate-700">
+                              {a.status.replace("_", " ")}
+                            </span>
+                            {a.needsHumanReview && (
+                              <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                                Human Review
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="py-3 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setInspectAttempt(a)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-[11px] font-semibold text-blue-700 transition hover:bg-blue-100"
+                              title="View AI integrity report, gaze tracking & screenshot proofs"
+                            >
+                              <Eye className="h-3 w-3" />
+                              AI Proof
+                            </button>
+                            <button
+                              type="button"
+                              disabled={resettingId === a.id}
+                              onClick={() => handleResetAttempt(a, examTitle)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1 text-[11px] font-semibold text-red-700 transition hover:bg-red-100 disabled:opacity-50"
+                              title="Reset this student's test attempt so they can restart"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              {resettingId === a.id ? "Resetting..." : "Reset"}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
               </tbody>
             </table>
           </div>
@@ -1812,6 +1933,170 @@ export function AdminClient({
           </form>
         </div>
       )}
+
+      {/* ─── AI INTEGRITY PIPELINE & SCREENSHOT PROOFS MODAL ─── */}
+      {inspectAttempt && (() => {
+        const attViolations = initialViolations.filter(
+          (v) => v.attemptId === inspectAttempt.id
+        );
+        const ai = runProctorAIPipeline(attViolations);
+        const proofs = attViolations.filter((v) => Boolean(v.evidenceImage));
+        const verdictStyle =
+          ai.verdict === "HIGH_RISK_CHEATING"
+            ? "border-red-200 bg-red-50 text-red-800"
+            : ai.verdict === "NEEDS_HUMAN_REVIEW"
+            ? "border-amber-200 bg-amber-50 text-amber-800"
+            : ai.verdict === "LOW_RISK"
+            ? "border-blue-200 bg-blue-50 text-blue-800"
+            : "border-emerald-200 bg-emerald-50 text-emerald-800";
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm">
+            <div className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+              <div className="flex items-start justify-between gap-4 border-b border-slate-200 pb-4">
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-blue-600">
+                    Explainable AI Proctoring Pipeline
+                  </div>
+                  <h3 className="mt-0.5 text-xl font-bold text-slate-950">
+                    {inspectAttempt.studentName}{" "}
+                    <span className="font-mono text-sm font-normal text-slate-500">
+                      ({inspectAttempt.rollNumber ?? "—"})
+                    </span>
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInspectAttempt(null)}
+                  className="rounded-lg border border-slate-200 p-1.5 text-slate-500 hover:bg-slate-100"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Risk % + Verdict Banner */}
+              <div className={`mt-4 rounded-xl border p-4 ${verdictStyle}`}>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-bold uppercase tracking-wider">
+                      Verdict: {ai.verdict.replace(/_/g, " ")}
+                    </div>
+                    <p className="mt-1 text-xs">{ai.summary}</p>
+                    <p className="mt-1 text-[11px] font-semibold">
+                      Recommendation: {ai.recommendation}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-white/80 px-4 py-2 text-center shadow-sm">
+                    <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                      Risk %
+                    </div>
+                    <div className="font-mono text-2xl font-extrabold text-slate-950">
+                      {ai.riskPct}%
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Multi-Signal Weighted Breakdown + Eye Tracking */}
+              <div className="mt-5 grid gap-4 md:grid-cols-2">
+                <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                    Signal Breakdown (Weighted)
+                  </div>
+                  {ai.signals.map((sig) => (
+                    <div key={sig.category} className="space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-slate-800">
+                          {sig.category} ({sig.count})
+                        </span>
+                        <span className="font-mono font-semibold text-slate-600">
+                          +{sig.contributionPct}%
+                        </span>
+                      </div>
+                      <div className="h-1.5 overflow-hidden rounded-full bg-slate-200">
+                        <div
+                          className={`h-full rounded-full ${
+                            sig.contributionPct >= 30
+                              ? "bg-red-500"
+                              : sig.contributionPct > 0
+                              ? "bg-amber-500"
+                              : "bg-emerald-500"
+                          }`}
+                          style={{ width: `${Math.min(100, sig.contributionPct * 2)}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <div className="text-xs font-bold uppercase tracking-wider text-slate-600">
+                    Eye / Gaze Movement Log
+                  </div>
+                  <div className="text-sm font-bold text-slate-950">
+                    {ai.eyeballEvents} off-screen gaze event(s)
+                  </div>
+                  {Object.keys(ai.gazeDirections).length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      Candidate eyes stayed centered on screen throughout monitored frames.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {Object.entries(ai.gazeDirections).map(([dir, cnt]) => (
+                        <span
+                          key={dir}
+                          className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-semibold text-amber-800"
+                        >
+                          {dir}: {cnt}x
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <div className="pt-2 text-[11px] text-slate-500">
+                    Total flags recorded: <strong>{attViolations.length}</strong> · Screenshot proofs: <strong>{proofs.length}</strong>
+                  </div>
+                </div>
+              </div>
+
+              {/* Screenshot Proofs Gallery */}
+              <div className="mt-5">
+                <div className="mb-2.5 text-xs font-bold uppercase tracking-wider text-slate-600">
+                  Captured Screenshot Proofs ({proofs.length})
+                </div>
+                {proofs.length === 0 ? (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-center text-xs text-slate-500">
+                    No camera screenshot proofs were captured for this attempt.
+                  </div>
+                ) : (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {proofs.map((v) => (
+                      <div
+                        key={v.id}
+                        className="overflow-hidden rounded-xl border border-slate-200 bg-white"
+                      >
+                        <a href={v.evidenceImage} target="_blank" rel="noreferrer">
+                          <img
+                            src={v.evidenceImage}
+                            alt={`Proof for ${v.type}`}
+                            className="h-40 w-full bg-black object-cover"
+                          />
+                        </a>
+                        <div className="p-2.5 text-[11px]">
+                          <div className="font-bold text-red-700">{v.type}</div>
+                          <div className="mt-0.5 text-slate-600">{v.message}</div>
+                          <div className="mt-1 font-mono text-[10px] text-slate-400">
+                            {new Date(v.createdAt).toLocaleString()}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 }

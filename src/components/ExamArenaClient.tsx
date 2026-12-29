@@ -5,10 +5,12 @@ import Link from "next/link";
 import {
   AlertTriangle,
   ArrowLeft,
+  Camera,
   CheckCircle2,
   Clock,
   Lock,
   Maximize2,
+  Mic,
   Play,
   Send,
   ShieldAlert,
@@ -22,6 +24,7 @@ import {
 } from "@/lib/anticheat";
 import { CodeEditor } from "./CodeEditor";
 import { ProctorGuard } from "./ProctorGuard";
+import { LiveMediaProctor } from "./LiveMediaProctor";
 import type {
   ExamAttempt,
   ExamConfig,
@@ -65,6 +68,21 @@ export function ExamArenaClient({
   const [running, setRunning] = useState(false);
   const [output, setOutput] = useState<string | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(exam.durationMin * 60);
+  const [mediaStream, setMediaStream] = useState<MediaStream | null>(null);
+  const [mediaReady, setMediaReady] = useState(false);
+  const [mediaError, setMediaError] = useState<string | null>(null);
+  const [screenStream, setScreenStream] = useState<MediaStream | null>(null);
+  const [screenReady, setScreenReady] = useState(false);
+  const [screenLost, setScreenLost] = useState(false);
+  const [screenWarn, setScreenWarn] = useState<string | null>(null);
+  const [startError, setStartError] = useState<string | null>(null);
+  const [warningBanner, setWarningBanner] = useState<string | null>(null);
+
+  const STRIKE_LIMIT = 4;
+  const requireCamera = exam.requireCamera ?? true;
+  const requireMicrophone = exam.requireMicrophone ?? true;
+  const needsMedia = requireCamera || requireMicrophone;
+  const canStartExam = pledged && (!needsMedia || mediaReady) && screenReady;
 
   const isFinalized =
     attempt.status === "SUBMITTED" || attempt.status === "AUTO_SUBMITTED";
@@ -72,6 +90,119 @@ export function ExamArenaClient({
   useEffect(() => {
     setScan(runEnvironmentScan());
   }, []);
+
+  useEffect(() => {
+    return () => {
+      mediaStream?.getTracks().forEach((t) => t.stop());
+    };
+  }, [mediaStream]);
+
+  useEffect(() => {
+    return () => {
+      screenStream?.getTracks().forEach((t) => t.stop());
+    };
+  }, [screenStream]);
+
+  const handleEnableScreenShare = async () => {
+    setScreenWarn(null);
+    const w = window as unknown as {
+      __codesochAllowScreenShare?: boolean;
+      __codesochScreenPickerOpen?: boolean;
+    };
+    w.__codesochAllowScreenShare = true;
+    w.__codesochScreenPickerOpen = true;
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        video: {
+          displaySurface: "monitor",
+        } as MediaTrackConstraints,
+        audio: false,
+      });
+      const track = stream.getVideoTracks()[0];
+      const surface = (track?.getSettings?.() as { displaySurface?: string } | undefined)
+        ?.displaySurface;
+
+      if (surface && surface !== "monitor") {
+        // Strictly reject single-tab or single-window shares — force Entire Screen!
+        stream.getTracks().forEach((t) => t.stop());
+        setScreenStream(null);
+        setScreenReady(false);
+        if (started && !isFinalized) {
+          setScreenLost(true);
+          handleViolation({
+            type: "PARTIAL_SCREEN_SHARE",
+            severity: "HIGH",
+            message: `Rejected single "${surface}" share. Entire Screen is mandatory.`,
+            metadata: { displaySurface: surface, flaggedForHumanReview: true },
+            countAsStrike: true,
+          });
+        }
+        setScreenWarn(
+          `Single "${surface}" share is NOT allowed. Click Share Entire Screen again and choose the "Entire Screen" tab.`
+        );
+        return;
+      }
+
+      if (track) {
+        track.onended = () => {
+          setScreenReady(false);
+          setScreenStream(null);
+          if (!isFinalized) {
+            setScreenLost(true);
+            handleViolation({
+              type: "SCREEN_SHARE_STOPPED",
+              severity: "CRITICAL",
+              message: "Candidate stopped screen sharing during the exam! Flagged for human review.",
+              metadata: { flaggedForHumanReview: true },
+              countAsStrike: true,
+            });
+          }
+        };
+      }
+
+      setScreenStream(stream);
+      setScreenReady(true);
+      setScreenLost(false);
+      if (started && exam.requireFullscreen && !document.fullscreenElement) {
+        await requestExamFullscreen();
+      }
+    } catch {
+      setScreenWarn(
+        "Screen share permission was cancelled or denied. Share your entire screen for full exam integrity."
+      );
+      setScreenReady(false);
+    } finally {
+      w.__codesochAllowScreenShare = false;
+      window.setTimeout(() => {
+        w.__codesochScreenPickerOpen = false;
+      }, 800);
+    }
+  };
+
+  const handleEnableMedia = async () => {
+    setMediaError(null);
+    if (!requireCamera && !requireMicrophone) {
+      setMediaReady(true);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: requireCamera
+          ? { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 } }
+          : false,
+        audio: requireMicrophone
+          ? { echoCancellation: true, noiseSuppression: false, autoGainControl: true }
+          : false,
+      });
+      setMediaStream(stream);
+      setMediaReady(true);
+    } catch {
+      setMediaError(
+        "Camera or Microphone permission was blocked. Please allow access in your browser bar for full proctoring (or continue flagged for human review)."
+      );
+      setMediaReady(false);
+    }
+  };
 
   // Countdown timer when exam active
   useEffect(() => {
@@ -94,6 +225,7 @@ export function ExamArenaClient({
     type: ViolationType;
     severity: ViolationSeverity;
     message: string;
+    evidenceImage?: string;
     metadata?: Record<string, unknown>;
     countAsStrike: boolean;
   }) => {
@@ -112,8 +244,22 @@ export function ExamArenaClient({
       }
       if (data.attempt) {
         setAttempt(data.attempt);
+        const s = data.attempt.strikes ?? 0;
+        if (s > 0 && !data.autoSubmitted) {
+          setWarningBanner(
+            `Warning ${s} of ${STRIKE_LIMIT}: ${payload.message} On warning ${STRIKE_LIMIT}, your exam will auto-submit and be flagged.`
+          );
+          window.setTimeout(() => {
+            setWarningBanner((curr) => (curr?.startsWith(`Warning ${s} `) ? null : curr));
+          }, 7000);
+        }
       }
       if (data.autoSubmitted) {
+        mediaStream?.getTracks().forEach((t) => t.stop());
+        setMediaStream(null);
+        screenStream?.getTracks().forEach((t) => t.stop());
+        setScreenStream(null);
+        setScreenLost(false);
         await exitExamFullscreen();
       }
     } catch {
@@ -122,6 +268,19 @@ export function ExamArenaClient({
   };
 
   const handleStartExam = async () => {
+    setStartError(null);
+    if (needsMedia && !mediaReady) {
+      setStartError("Camera & Microphone access is mandatory before starting the exam.");
+      return;
+    }
+    if (!screenReady) {
+      setStartError("Entire Screen Share is mandatory before starting the exam.");
+      return;
+    }
+    if (!pledged) {
+      setStartError("Please accept the Integrity Policy pledge to start.");
+      return;
+    }
     if (exam.requireFullscreen) {
       await requestExamFullscreen();
     }
@@ -138,6 +297,11 @@ export function ExamArenaClient({
     if (data.attempt) {
       setAttempt(data.attempt);
     }
+    mediaStream?.getTracks().forEach((t) => t.stop());
+    setMediaStream(null);
+    screenStream?.getTracks().forEach((t) => t.stop());
+    setScreenStream(null);
+    setScreenLost(false);
     await exitExamFullscreen();
   };
 
@@ -215,18 +379,31 @@ export function ExamArenaClient({
               </div>
             </div>
             <div className="rounded-xl border border-surface-800 bg-surface-950 p-4">
-              <div className="text-xs text-slate-400">Strikes</div>
+              <div className="text-xs text-slate-400">Warnings</div>
               <div className="mt-1 text-xl font-bold text-amber-300">
-                {attempt.strikes}/{exam.maxStrikes}
+                {attempt.strikes}/{STRIKE_LIMIT}
               </div>
             </div>
             <div className="rounded-xl border border-surface-800 bg-surface-950 p-4">
-              <div className="text-xs text-slate-400">Risk Score</div>
+              <div className="text-xs text-slate-400">Risk</div>
               <div className="mt-1 text-xl font-bold text-red-300">
-                {attempt.riskScore}/100
+                {attempt.riskScore}%
               </div>
             </div>
           </div>
+
+          {attempt.needsHumanReview && (
+            <div className="mt-5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-left text-xs text-amber-200">
+              <div className="font-semibold text-amber-300">
+                Flagged for Human Review
+              </div>
+              <p className="mt-1 leading-relaxed">
+                Multiple voices, multiple persons, or camera/audio anomalies were
+                logged during this session. Your faculty proctor will review the
+                telemetry before taking the final decision.
+              </p>
+            </div>
+          )}
 
           <Link
             href="/student"
@@ -333,7 +510,93 @@ export function ExamArenaClient({
             ))}
           </div>
 
-          <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-xl border border-surface-700 bg-surface-950/70 p-4 text-xs text-slate-300">
+          {/* Live Camera & Voice Proctoring Check */}
+          {(requireCamera || requireMicrophone) && (
+            <div className="mt-4 rounded-xl border border-brand-500/30 bg-surface-950/80 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                    <Camera className="h-4 w-4 text-brand-400" />
+                    <Mic className="h-4 w-4 text-emerald-400" />
+                    Live Camera &amp; Voice Proctoring
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Detects multiple persons, eye/head movement away from screen,
+                    missing face, and multiple voices. Voice/camera flags are sent
+                    for <strong>Human Review</strong> for the final decision.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleEnableMedia}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+                    mediaReady
+                      ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                      : "bg-brand-600 text-white hover:bg-brand-500"
+                  }`}
+                >
+                  {mediaReady ? (
+                    <>
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Camera &amp; Mic Ready
+                    </>
+                  ) : (
+                    <>
+                      <Camera className="h-3.5 w-3.5" />
+                      Enable Camera &amp; Mic
+                    </>
+                  )}
+                </button>
+              </div>
+              {mediaError && (
+                <div className="mt-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                  {mediaError}
+                </div>
+              )}
+
+              {/* Proctored Screen Share Check */}
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-surface-800 pt-3">
+                <div className="space-y-0.5">
+                  <div className="text-xs font-semibold text-white">
+                    Entire Screen Share (Tab &amp; App Activity Monitor)
+                  </div>
+                  <p className="text-[11px] text-slate-400">
+                    Share your <strong>Entire Screen</strong> so unauthorized tab or
+                    window switches are flagged. Stopping share triggers a warning
+                    and Human Review.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleEnableScreenShare}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold transition ${
+                    screenReady
+                      ? "border border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                      : "bg-slate-800 text-white hover:bg-slate-700"
+                  }`}
+                >
+                  {screenReady ? (
+                    <>
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Screen Shared
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="h-3.5 w-3.5" />
+                      Share Entire Screen
+                    </>
+                  )}
+                </button>
+              </div>
+              {screenWarn && (
+                <div className="mt-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                  {screenWarn}
+                </div>
+              )}
+            </div>
+          )}
+
+          <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-surface-700 bg-surface-950/70 p-4 text-xs text-slate-300">
             <input
               type="checkbox"
               checked={pledged}
@@ -348,13 +611,57 @@ export function ExamArenaClient({
             </span>
           </label>
 
+          {/* Mandatory Pre-Exam Checklist */}
+          <div className="mt-4 flex flex-wrap gap-2 text-[11px] font-semibold">
+            {needsMedia && (
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-3 py-1 ${
+                  mediaReady
+                    ? "bg-emerald-500/15 text-emerald-300"
+                    : "bg-red-500/15 text-red-300"
+                }`}
+              >
+                {mediaReady ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
+                Camera &amp; Mic {mediaReady ? "Ready" : "Required"}
+              </span>
+            )}
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-3 py-1 ${
+                screenReady
+                  ? "bg-emerald-500/15 text-emerald-300"
+                  : "bg-red-500/15 text-red-300"
+              }`}
+            >
+              {screenReady ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
+              Screen Share {screenReady ? "Ready" : "Required"}
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 rounded-full px-3 py-1 ${
+                pledged
+                  ? "bg-emerald-500/15 text-emerald-300"
+                  : "bg-amber-500/15 text-amber-300"
+              }`}
+            >
+              {pledged ? <CheckCircle2 className="h-3.5 w-3.5" /> : <AlertTriangle className="h-3.5 w-3.5" />}
+              Integrity Pledge {pledged ? "Accepted" : "Pending"}
+            </span>
+          </div>
+
+          {startError && (
+            <div className="mt-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3.5 py-2.5 text-xs font-medium text-red-200">
+              {startError}
+            </div>
+          )}
+
           <button
             onClick={handleStartExam}
-            disabled={!pledged}
-            className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-600 px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-brand-600/25 transition hover:bg-brand-500 disabled:cursor-not-allowed disabled:opacity-40"
+            disabled={!canStartExam}
+            className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-600 px-6 py-3.5 text-sm font-semibold text-white shadow-lg shadow-brand-600/25 transition hover:bg-brand-500 disabled:cursor-not-allowed disabled:opacity-40"
           >
             <Maximize2 className="h-4 w-4" />
-            Lock Fullscreen &amp; Start Proctored Exam ({exam.durationMin} mins)
+            {canStartExam
+              ? `Lock Fullscreen & Start Proctored Exam (${exam.durationMin} mins)`
+              : "Enable Camera, Mic & Entire Screen Share to Start"}
           </button>
         </div>
       </div>
@@ -374,6 +681,45 @@ export function ExamArenaClient({
         onViolation={handleViolation}
       />
 
+      <LiveMediaProctor
+        active={started && !isFinalized}
+        requireCamera={requireCamera}
+        requireMicrophone={requireMicrophone}
+        existingStream={mediaStream}
+        onViolation={handleViolation}
+      />
+
+      {screenLost && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-surface-950/95 p-6 backdrop-blur-md">
+          <div className="w-full max-w-md rounded-2xl border border-red-500/40 bg-surface-900 p-8 text-center shadow-2xl">
+            <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-red-500/15 text-red-400">
+              <ShieldAlert className="h-7 w-7" />
+            </div>
+            <h2 className="text-xl font-bold text-white">
+              Screen Sharing Stopped
+            </h2>
+            <p className="mt-2 text-sm text-slate-400">
+              Stopping screen share during the exam has been logged and flagged
+              for <strong>Human Review</strong>. Please resume sharing your
+              Entire Screen to continue.
+            </p>
+            {screenWarn && (
+              <div className="mt-3 rounded-lg border border-red-500/40 bg-red-500/10 px-3 py-2 text-xs font-medium text-red-200">
+                {screenWarn}
+              </div>
+            )}
+            <button
+              type="button"
+              onClick={handleEnableScreenShare}
+              className="mt-6 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-brand-600 px-5 py-3 text-sm font-semibold text-white transition hover:bg-brand-500"
+            >
+              <Maximize2 className="h-4 w-4" />
+              Resume Entire Screen Share
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Top Locked HUD */}
       <header className="sticky top-0 z-30 border-b border-surface-700 bg-surface-900/95 px-4 py-3 backdrop-blur">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
@@ -382,18 +728,27 @@ export function ExamArenaClient({
               <ShieldCheck className="h-3.5 w-3.5" />
               Proctor Active
             </span>
+            <span
+              className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-semibold sm:inline-flex ${
+                screenReady
+                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                  : "border-amber-500/40 bg-amber-500/10 text-amber-300"
+              }`}
+            >
+              {screenReady ? "Screen Shared" : "Screen Share Off"}
+            </span>
             <span className="text-sm font-bold text-white">{exam.title}</span>
           </div>
 
           <div className="flex items-center gap-3">
             <div
               className={`rounded-lg border px-3 py-1.5 text-xs font-semibold ${
-                attempt.strikes >= exam.maxStrikes - 1
+                attempt.strikes >= STRIKE_LIMIT - 1
                   ? "border-red-500/40 bg-red-500/15 text-red-300"
                   : "border-amber-500/30 bg-amber-500/10 text-amber-300"
               }`}
             >
-              Strikes: {attempt.strikes} / {exam.maxStrikes}
+              Warnings: {attempt.strikes} / {STRIKE_LIMIT}
             </div>
             <div className="inline-flex items-center gap-1.5 rounded-lg border border-surface-700 bg-surface-950 px-3 py-1.5 font-mono text-xs font-bold text-white">
               <Clock className="h-3.5 w-3.5 text-brand-400" />
@@ -409,6 +764,13 @@ export function ExamArenaClient({
           </div>
         </div>
       </header>
+
+      {warningBanner && (
+        <div className="border-b border-red-500/40 bg-red-950/90 px-4 py-2.5 text-center text-xs font-semibold text-red-100">
+          <AlertTriangle className="mr-1.5 inline h-4 w-4 text-red-400" />
+          {warningBanner}
+        </div>
+      )}
 
       <main className="mx-auto grid w-full max-w-7xl flex-1 gap-5 px-4 py-5 lg:grid-cols-12">
         {/* Left: Problems + Proctor Feed */}
@@ -461,7 +823,7 @@ export function ExamArenaClient({
                 Live Anti-Cheat Log
               </span>
               <span className="text-[11px] text-slate-500">
-                Risk: {attempt.riskScore}/100
+                Risk: {attempt.riskScore}%
               </span>
             </div>
             {violations.length === 0 ? (
@@ -513,6 +875,7 @@ export function ExamArenaClient({
             onChange={(val) => setCodeMap((prev) => ({ ...prev, [key]: val }))}
             language={language}
             blockClipboard={exam.blockCopyPaste}
+            antiScriptGuard={true}
             onBlockedClipboard={(action) =>
               handleViolation({
                 type: "COPY_PASTE_ATTEMPT",
@@ -520,6 +883,18 @@ export function ExamArenaClient({
                 message: `Blocked unauthorized ${action.toUpperCase()} inside exam editor.`,
                 metadata: { action },
                 countAsStrike: true,
+              })
+            }
+            onScriptAnomaly={({ kind, message, metadata }) =>
+              handleViolation({
+                type:
+                  kind === "SYNTHETIC"
+                    ? "SYNTHETIC_INPUT_DETECTED"
+                    : "AUTO_TYPER_DETECTED",
+                severity: "CRITICAL",
+                message,
+                metadata: { ...metadata, kind, flaggedForHumanReview: true },
+                countAsStrike: kind === "SYNTHETIC" || kind === "BULK_INJECT",
               })
             }
             heightClass="h-[420px]"

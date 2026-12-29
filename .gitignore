@@ -19,6 +19,10 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
+# desktop kiosk build outputs
+desktop-kiosk/dist/
+desktop-kiosk/node_modules/
+
 # misc
 .DS_Store
 Thumbs.db

@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Code2,
   Mic,
+  ShieldCheck,
   Sparkles,
   Target,
 } from "lucide-react";
@@ -40,6 +41,10 @@ export default async function StudentTpcPortalPage() {
       .map((s) => s.problemId)
   );
   const sdeProblems = db.problems;
+  const tpcExams =
+    session.role === "SUPER_ADMIN"
+      ? db.exams
+      : db.exams.filter((e) => e.collegeId === session.collegeId);
 
   return (
     <div className="min-h-screen bg-[#f8fafc] text-slate-900">
@@ -166,6 +171,102 @@ export default async function StudentTpcPortalPage() {
               </Link>
             );
           })}
+        </section>
+
+        {/* Proctored TPC Mock Exams (Exam Arena) */}
+        <section className="mt-8 rounded-xl border border-slate-200 bg-white p-6">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2 text-base font-bold text-slate-950">
+                <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                Proctored Placement Mocks &amp; Tests (Exam Arena)
+              </div>
+              <p className="mt-0.5 text-xs text-slate-500">
+                All TPC mock tests run inside the locked Exam Arena with mandatory
+                Camera, Mic, Entire Screen Share, and AI integrity checks.
+              </p>
+            </div>
+            <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
+              {tpcExams.length} Live Exam(s)
+            </span>
+          </div>
+
+          {tpcExams.length === 0 ? (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-xs text-slate-500">
+              No proctored TPC mock exams published for your college yet.
+            </div>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2">
+              {tpcExams.map((exam) => {
+                const attempt = db.attempts.find(
+                  (a) => a.examId === exam.id && a.userId === session.userId
+                );
+                const done =
+                  attempt?.status === "SUBMITTED" ||
+                  attempt?.status === "AUTO_SUBMITTED";
+                return (
+                  <div
+                    key={exam.id}
+                    className="flex flex-col justify-between rounded-xl border border-slate-200 bg-[#f8fafc] p-4"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-blue-600">
+                          {exam.courseCode}
+                        </span>
+                        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-semibold text-slate-600 ring-1 ring-slate-200">
+                          {exam.durationMin} mins · 4 Warnings
+                        </span>
+                      </div>
+                      <h3 className="mt-1.5 text-sm font-bold text-slate-950">
+                        {exam.title}
+                      </h3>
+                      <p className="mt-1 text-xs text-slate-600">
+                        {exam.description}
+                      </p>
+                      <div className="mt-2.5 flex flex-wrap gap-1.5 text-[10px] font-semibold">
+                        {(exam.requireCamera ?? true) && (
+                          <span className="rounded bg-blue-50 px-2 py-0.5 text-blue-700">
+                            Camera
+                          </span>
+                        )}
+                        {(exam.requireMicrophone ?? true) && (
+                          <span className="rounded bg-emerald-50 px-2 py-0.5 text-emerald-700">
+                            Voice
+                          </span>
+                        )}
+                        <span className="rounded bg-slate-200/70 px-2 py-0.5 text-slate-700">
+                          Screen Share
+                        </span>
+                        <span className="rounded bg-amber-50 px-2 py-0.5 text-amber-800">
+                          AI Proctor
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="mt-4 flex items-center justify-between border-t border-slate-200 pt-3">
+                      <span className="text-[11px] font-medium text-slate-500">
+                        {attempt
+                          ? `${attempt.status.replace("_", " ")} · Risk ${attempt.riskScore}%`
+                          : "Not started"}
+                      </span>
+                      <Link
+                        href={`/student/exams/${exam.id}`}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                          done
+                            ? "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                            : "bg-slate-900 text-white hover:bg-blue-600"
+                        }`}
+                      >
+                        {done ? "View Result" : "Start in Exam Arena"}
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
 
         {/* SDE Sheet Problem List (click any problem to open Fullscreen 50/50 IDE) */}

@@ -60,7 +60,15 @@ export default function HomePage() {
             <div className="lg:col-span-6">
               <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-1 text-xs font-medium text-slate-700 shadow-sm">
                 <span className="h-1.5 w-1.5 rounded-full bg-blue-600" />
-                SUDHIR TUTORIALS · Campus Edition
+                <a
+                  href="https://www.sudhirtutorials.me"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-semibold transition hover:text-blue-600 hover:underline"
+                >
+                  SUDHIR TUTORIALS
+                </a>{" "}
+                · Campus Edition
               </div>
 
               <h1 className="text-4xl font-bold leading-[1.1] tracking-[-0.035em] text-slate-950 sm:text-[50px]">
@@ -214,14 +222,31 @@ export default function HomePage() {
           <div className="grid items-start gap-10 lg:grid-cols-12">
             <div className="lg:col-span-6">
               <p className="text-xs font-semibold uppercase tracking-[0.12em] text-blue-600">
-                Human Mentorship · SUDHIR TUTORIALS
+                Human Mentorship ·{" "}
+                <a
+                  href="https://www.sudhirtutorials.me"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="underline decoration-blue-300 underline-offset-2 transition hover:text-blue-800"
+                >
+                  SUDHIR TUTORIALS
+                </a>
               </p>
               <h2 className="mt-2 text-3xl font-bold tracking-[-0.025em] text-slate-950">
                 Expert mentors &amp; industry trainers for your college.
               </h2>
               <p className="mt-3 text-[15px] leading-relaxed text-slate-600">
                 Software alone isn&apos;t enough to crack placements. Alongside
-                CodeSoch, <strong>SUDHIR TUTORIALS</strong> provides experienced
+                CodeSoch,{" "}
+                <a
+                  href="https://www.sudhirtutorials.me"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="font-bold text-slate-900 underline decoration-slate-300 underline-offset-2 transition hover:text-blue-600"
+                >
+                  SUDHIR TUTORIALS
+                </a>{" "}
+                provides experienced
                 industry trainers and mentors to colleges for hands-on coaching,
                 doubt sessions, resume reviews, and mock interview panels.
               </p>

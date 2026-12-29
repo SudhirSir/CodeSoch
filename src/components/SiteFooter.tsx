@@ -79,7 +79,16 @@ export function SiteFooter() {
             <p className="mt-3 text-xs leading-relaxed text-slate-500">
               Coding practice, expert industry mentorship, proctored
               assessments, ST Guru Ji doubt solving, and campus placement
-              preparation built by <strong>SUDHIR TUTORIALS</strong>.
+              preparation built by{" "}
+              <a
+                href="https://www.sudhirtutorials.me"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-bold text-slate-700 transition hover:text-blue-600 hover:underline"
+              >
+                SUDHIR TUTORIALS
+              </a>
+              .
             </p>
             <div className="mt-4">
               <SocialIconLinks />
@@ -173,9 +182,14 @@ export function SiteFooter() {
         </div>
         <div className="mt-10 border-t border-slate-200 pt-6 text-center text-xs text-slate-500">
           © {new Date().getFullYear()} CodeSoch by{" "}
-          <strong className="font-semibold text-slate-700">
+          <a
+            href="https://www.sudhirtutorials.me"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-semibold text-slate-700 transition hover:text-blue-600 hover:underline"
+          >
             SUDHIR TUTORIALS
-          </strong>
+          </a>
           . All rights reserved.
         </div>
       </div>

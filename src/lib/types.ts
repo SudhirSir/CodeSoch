@@ -29,7 +29,21 @@ export type ViolationType =
   | "SCREEN_SHARE_ATTEMPT"
   | "SHORTCUT_BLOCKED"
   | "CONTEXT_MENU_BLOCKED"
-  | "HEARTBEAT_TIMEOUT";
+  | "HEARTBEAT_TIMEOUT"
+  | "CAMERA_BLOCKED"
+  | "MIC_BLOCKED"
+  | "NO_FACE_DETECTED"
+  | "MULTIPLE_PERSONS_DETECTED"
+  | "PHONE_DETECTED"
+  | "LOOKING_AWAY_DETECTED"
+  | "VOICE_ACTIVITY_DETECTED"
+  | "MULTIPLE_VOICES_DETECTED"
+  | "PARTIAL_SCREEN_SHARE"
+  | "SCREEN_SHARE_STOPPED"
+  | "SYNTHETIC_INPUT_DETECTED"
+  | "AUTO_TYPER_DETECTED";
+
+export type HumanReviewStatus = "NONE" | "PENDING" | "CLEARED" | "DISQUALIFIED";
 
 export type ViolationSeverity = "LOW" | "MEDIUM" | "HIGH" | "CRITICAL";
 
@@ -158,6 +172,8 @@ export interface ExamConfig {
   detectExtensions: boolean;
   detectScreenShare: boolean;
   requireSingleMonitor: boolean;
+  requireCamera?: boolean;
+  requireMicrophone?: boolean;
   status: ExamStatus;
   problemIds: string[];
   startsAt: string;
@@ -175,6 +191,7 @@ export interface ProctorViolation {
   type: ViolationType;
   severity: ViolationSeverity;
   message: string;
+  evidenceImage?: string; // base64 JPEG proof snapshot for camera/gaze/person flags
   metadata?: Record<string, unknown>;
   createdAt: string;
 }
@@ -195,6 +212,13 @@ export interface ExamAttempt {
   submittedAt?: string;
   lastHeartbeat: string;
   answers: Record<string, { code: string; language: Language }>;
+  needsHumanReview?: boolean;
+  reviewStatus?: HumanReviewStatus;
+  reviewNotes?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  cameraFlagCount?: number;
+  voiceFlagCount?: number;
 }
 
 export interface Submission {

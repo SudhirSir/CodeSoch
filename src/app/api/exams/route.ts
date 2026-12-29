@@ -14,6 +14,8 @@ const createExamSchema = z.object({
   detectExtensions: z.boolean().default(true),
   detectScreenShare: z.boolean().default(true),
   requireSingleMonitor: z.boolean().default(true),
+  requireCamera: z.boolean().default(true),
+  requireMicrophone: z.boolean().default(true),
   problemIds: z.array(z.string()).min(1),
 });
 
