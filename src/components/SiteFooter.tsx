@@ -141,6 +141,11 @@ export function SiteFooter() {
                   Contact Us
                 </Link>
               </li>
+              <li>
+                <Link href="/privacy" className="hover:text-slate-950">
+                  Privacy &amp; DPDP Consent
+                </Link>
+              </li>
             </ul>
           </div>
           <div>

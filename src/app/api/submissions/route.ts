@@ -10,6 +10,7 @@ const submissionSchema = z.object({
   language: z.enum(["JAVASCRIPT", "PYTHON", "CPP", "JAVA"]),
   code: z.string().min(1).max(50000),
   attemptId: z.string().optional(),
+  dryRun: z.boolean().optional(),
 });
 
 export async function POST(req: Request) {
@@ -39,6 +40,13 @@ export async function POST(req: Request) {
       parsed.data.language,
       parsed.data.code
     );
+
+    if (parsed.data.dryRun) {
+      return NextResponse.json({
+        dryRun: true,
+        ...result,
+      });
+    }
 
     const subId = `sub_${crypto.randomBytes(6).toString("hex")}`;
     updateDb((state) => {

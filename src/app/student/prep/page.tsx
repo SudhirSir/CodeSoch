@@ -55,8 +55,10 @@ export default async function PrepHubPage() {
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             Aptitude, English &amp; Verbal, Operating Systems, Computer Networks,
-            System Design, and Coding — ST Guru Ji is automatically disabled
-            during tests.
+            and System Design — runs inside the locked{" "}
+            <strong>Exam Arena</strong> right in Chrome with mandatory Camera,
+            Mic, Entire Screen Share, live AI proctoring, 4-warning auto-submit,
+            and ST Guru Ji disabled.
           </p>
         </div>
         <PrepHubClient categories={categories} />

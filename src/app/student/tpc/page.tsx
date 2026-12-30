@@ -182,8 +182,9 @@ export default async function StudentTpcPortalPage() {
                 Proctored Placement Mocks &amp; Tests (Exam Arena)
               </div>
               <p className="mt-0.5 text-xs text-slate-500">
-                All TPC mock tests run inside the locked Exam Arena with mandatory
-                Camera, Mic, Entire Screen Share, and AI integrity checks.
+                All TPC placement tests run in fullscreen locked{" "}
+                <strong>Exam Mode</strong> right in Chrome with Camera, Mic,
+                Entire Screen Share, and AI integrity checks.
               </p>
             </div>
             <span className="rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
@@ -240,6 +241,9 @@ export default async function StudentTpcPortalPage() {
                         </span>
                         <span className="rounded bg-amber-50 px-2 py-0.5 text-amber-800">
                           AI Proctor
+                        </span>
+                        <span className="rounded bg-blue-50 px-2 py-0.5 text-blue-700">
+                          Exam Mode
                         </span>
                       </div>
                     </div>

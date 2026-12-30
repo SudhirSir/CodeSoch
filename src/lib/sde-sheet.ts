@@ -1,4 +1,5 @@
 import type { Difficulty, Problem } from "./types";
+import { EXTRA_SDE_PROBLEMS } from "./sde-sheet-extra";
 
 interface SheetSeed {
   id: string;
@@ -379,7 +380,10 @@ const RAW_SDE_PROBLEMS: SheetSeed[] = [
   },
 ];
 
-export const SDE_SHEET_PROBLEMS: Problem[] = RAW_SDE_PROBLEMS.map((p) => ({
+export const SDE_SHEET_PROBLEMS: Problem[] = [
+  ...RAW_SDE_PROBLEMS,
+  ...EXTRA_SDE_PROBLEMS,
+].map((p) => ({
   id: p.id,
   collegeId: null,
   title: p.title,

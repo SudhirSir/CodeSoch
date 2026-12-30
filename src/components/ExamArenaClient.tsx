@@ -89,6 +89,14 @@ export function ExamArenaClient({
   const [mobileSnapCount, setMobileSnapCount] = useState<number>(
     initialAttempt.mobileSnapshots?.length ?? 0
   );
+  // #5 Internet Disconnection & Recovery + #8 Explicit DPDP Consent
+  const [privacyConsent, setPrivacyConsent] = useState<boolean>(false);
+  const [isOnline, setIsOnline] = useState<boolean>(true);
+  const [queuedViolationCount, setQueuedViolationCount] = useState<number>(0);
+  const [recoveryNotice, setRecoveryNotice] = useState<string | null>(null);
+
+  const draftStorageKey = `codesoch_exam_draft_${exam.id}_${initialAttempt.id}`;
+  const violationQueueKey = `codesoch_vqueue_${initialAttempt.id}`;
 
   const STRIKE_LIMIT = 4;
   const requireCamera = exam.requireCamera ?? true;
@@ -97,6 +105,7 @@ export function ExamArenaClient({
   const needsMedia = requireCamera || requireMicrophone;
   const canStartExam =
     pledged &&
+    privacyConsent &&
     (!needsMedia || mediaReady) &&
     screenReady &&
     (!requireMobileCam || mobileSnapCount > 0);
@@ -106,7 +115,99 @@ export function ExamArenaClient({
 
   useEffect(() => {
     setScan(runEnvironmentScan());
-  }, []);
+    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+    // Recover any unsaved code drafts after refresh/crash
+    try {
+      const savedDrafts = window.localStorage.getItem(draftStorageKey);
+      if (savedDrafts) {
+        const parsed = JSON.parse(savedDrafts) as Record<string, string>;
+        if (parsed && Object.keys(parsed).length > 0) {
+          setCodeMap((prev) => ({ ...prev, ...parsed }));
+          setRecoveryNotice("Recovered saved code from your previous session.");
+        }
+      }
+      const savedQ = window.localStorage.getItem(violationQueueKey);
+      if (savedQ) {
+        const q = JSON.parse(savedQ) as unknown[];
+        if (Array.isArray(q)) setQueuedViolationCount(q.length);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }, [draftStorageKey, violationQueueKey]);
+
+  // Instant localStorage auto-save of every code edit for crash/disconnect recovery
+  useEffect(() => {
+    if (isFinalized) return;
+    const t = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(draftStorageKey, JSON.stringify(codeMap));
+      } catch {
+        // ignore quota errors
+      }
+    }, 300);
+    return () => window.clearTimeout(t);
+  }, [codeMap, draftStorageKey, isFinalized]);
+
+  // Monitor internet disconnect/reconnect & flush queued offline violations automatically
+  useEffect(() => {
+    const flushQueue = async () => {
+      try {
+        const raw = window.localStorage.getItem(violationQueueKey);
+        if (!raw) return;
+        const queue = JSON.parse(raw) as Record<string, unknown>[];
+        if (!Array.isArray(queue) || queue.length === 0) return;
+        const remaining: Record<string, unknown>[] = [];
+        let flushed = 0;
+        for (const item of queue) {
+          try {
+            const res = await fetch(`/api/exams/${exam.id}/violations`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(item),
+            });
+            if (res.ok) {
+              const data = await res.json();
+              if (data.violation) {
+                setViolations((prev) => [data.violation, ...prev]);
+              }
+              if (data.attempt) setAttempt(data.attempt);
+              flushed++;
+            } else {
+              remaining.push(item);
+            }
+          } catch {
+            remaining.push(item);
+          }
+        }
+        window.localStorage.setItem(violationQueueKey, JSON.stringify(remaining));
+        setQueuedViolationCount(remaining.length);
+        if (flushed > 0) {
+          setRecoveryNotice(`Back online · Synced ${flushed} queued integrity event(s).`);
+          window.setTimeout(() => setRecoveryNotice(null), 5000);
+        }
+      } catch {
+        // ignore parse errors
+      }
+    };
+
+    const onOnline = () => {
+      setIsOnline(true);
+      void flushQueue();
+    };
+    const onOffline = () => {
+      setIsOnline(false);
+    };
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    if (navigator.onLine) {
+      void flushQueue();
+    }
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, [exam.id, violationQueueKey]);
 
   // Poll mobile secondary camera pairing before exam starts when enabled
   useEffect(() => {
@@ -388,7 +489,16 @@ export function ExamArenaClient({
         await exitExamFullscreen();
       }
     } catch {
-      // Keep UI responsive
+      // Queue violation locally so it auto-syncs when internet reconnects
+      try {
+        const raw = window.localStorage.getItem(violationQueueKey);
+        const queue = raw ? (JSON.parse(raw) as Record<string, unknown>[]) : [];
+        queue.push({ attemptId: attempt.id, ...payload });
+        window.localStorage.setItem(violationQueueKey, JSON.stringify(queue));
+        setQueuedViolationCount(queue.length);
+      } catch {
+        // ignore storage quota errors
+      }
     }
   };
 
@@ -400,6 +510,10 @@ export function ExamArenaClient({
     }
     if (!screenReady) {
       setStartError("Entire Screen Share is mandatory before starting the exam.");
+      return;
+    }
+    if (!privacyConsent) {
+      setStartError("Please provide DPDP camera/mic/AI monitoring consent to start.");
       return;
     }
     if (!pledged) {
@@ -428,6 +542,12 @@ export function ExamArenaClient({
     setScreenStream(null);
     setScreenLost(false);
     await exitExamFullscreen();
+    try {
+      window.localStorage.removeItem(draftStorageKey);
+      window.localStorage.removeItem(violationQueueKey);
+    } catch {
+      // ignore storage errors
+    }
   };
 
   const problem = problems.find((p) => p.id === selectedProbId) ?? problems[0];
@@ -831,7 +951,34 @@ export function ExamArenaClient({
             </div>
           )}
 
-          <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-surface-700 bg-surface-950/70 p-4 text-xs text-slate-300">
+          <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl border border-blue-500/30 bg-blue-950/30 p-4 text-xs text-slate-200">
+            <input
+              type="checkbox"
+              checked={privacyConsent}
+              onChange={(e) => setPrivacyConsent(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded accent-blue-500"
+            />
+            <span>
+              <strong>DPDP Privacy &amp; AI Monitoring Consent:</strong> I
+              explicitly consent to local in-browser camera, microphone, and
+              screen-share integrity checks during this exam. Raw continuous
+              video/audio is <strong>not</strong> stored; only timestamped event
+              snapshots are saved when a flag triggers.{" "}
+              <strong>AI flags are advisory only</strong> — final decisions are
+              always made by authorized human faculty.{" "}
+              <a
+                href="/privacy"
+                target="_blank"
+                rel="noreferrer"
+                className="font-semibold text-blue-300 underline hover:text-blue-200"
+              >
+                Read Privacy Policy
+              </a>
+              .
+            </span>
+          </label>
+
+          <label className="mt-3 flex cursor-pointer items-start gap-3 rounded-xl border border-surface-700 bg-surface-950/70 p-4 text-xs text-slate-300">
             <input
               type="checkbox"
               checked={pledged}
@@ -937,6 +1084,26 @@ export function ExamArenaClient({
         existingStream={mediaStream}
         onViolation={handleViolation}
       />
+
+      {!isOnline && (
+        <div className="z-40 flex items-center justify-between border-b border-amber-500/40 bg-amber-950/90 px-4 py-2 text-xs font-semibold text-amber-200">
+          <span>
+            Internet Disconnected — Your code and integrity events ({queuedViolationCount} queued) are saved locally and will auto-sync on reconnect.
+          </span>
+        </div>
+      )}
+      {isOnline && recoveryNotice && (
+        <div className="z-40 flex items-center justify-between border-b border-emerald-500/30 bg-emerald-950/90 px-4 py-2 text-xs font-semibold text-emerald-200">
+          <span>{recoveryNotice}</span>
+          <button
+            type="button"
+            onClick={() => setRecoveryNotice(null)}
+            className="text-[11px] underline opacity-80 hover:opacity-100"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {screenLost && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-surface-950/95 p-6 backdrop-blur-md">
